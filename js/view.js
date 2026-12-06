@@ -203,9 +203,9 @@ g.font='11px system-ui';g.fillStyle=col;g.textAlign='center';g.fillText(k+' '+(r
 }
 }
 drawRanges(px){
-const app=this.app,g=this.g,all=app.settings.showAllRanges,guns=app.settings.showGunRanges,hd=app.hexData;
+const app=this.app,g=this.g,all=app.settings.showAllRanges,guns=app.mapLayers.gunRanges,hd=app.hexData;
 if(guns||all){
-if(hd&&app.mapLayers.features)for(const f of hd.features.facilities)if(f.kind==='coastal_gun')this.rangeCircle(f.p[0],f.p[1],COASTAL_GUN_RANGE,'Coastal gun',px);
+if(hd&&hd.features)for(const f of hd.features.facilities||[]){const mg=MAP_GUNS[f.kind];if(mg)this.rangeCircle(f.p[0],f.p[1],mg[0],mg[1],px);}
 for(const it of app.visibleItems())if(it.type==='structure'&&!all&&!app.selection.has(it.id)){
 const def=app.catalog.get(it.code);
 for(const[k,r]of(def&&def._ranges)||[])if(k==='AA range')this.rangeCircle(it.x,it.y,r,k,px);
@@ -327,7 +327,8 @@ if(b.kind==='structure')return`rgba(120,70,50,${0.8*a})`;
 return`rgba(40,38,36,${0.8*a})`;
 }
 export const COASTAL_GUN_RANGE=20000;
+export const MAP_GUNS={coastal_gun:[COASTAL_GUN_RANGE,'Coastal gun'],anti_air_gun:[22500,'AI AA gun']};
 export function rangeColor(k){
-return{'AA range':'#ff9a3d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
+return{'AA range':'#ff9a3d','AI AA gun':'#ffc24d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
 maintenance:'#9be37a',power:'#ffd54a',trigger:'#ff6bd5',ExplosionRadius:'#ff9b6b'}[k]||'#b0b0ff';
 }

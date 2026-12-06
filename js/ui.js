@@ -216,7 +216,7 @@ const items=statsMode==='selection'?app.selectedItems():statsMode==='layer'?app.
 statsBox.textContent='';statsBox.append(costTable(items));
 }
 const ML=[...(STATIC?[]:[['map',"Game map image"]]),['terrain','Terrain colour'],['hillshade','Hillshade'],['contours','Contour lines'],['blockers','Map objects (blockers)'],
-['features','Bases, roads, fields, water'],['rdz','Rapid decay zone (150 m from the border)'],['labels','Place names']];
+['features','Bases, roads, fields, water'],['rdz','Rapid decay zone (150 m from the border)'],['gunRanges',"AA and coastal gun ranges (planned AA guns + the map's AI guns)"],['labels','Place names']];
 function renderMapLayers(){
 mapBox.textContent='';
 const files=app.hexData?app.hexData.files:new Set();
@@ -383,7 +383,7 @@ const num=(key,label,step)=>el('label.rng',label,el('input.num',{type:'number',s
 const bool=(key,label,after)=>el('label.chk',el('input',{type:'checkbox',checked:S[key],onchange:e=>{S[key]=e.target.checked;app.saveSettings();app.emit('settings');if(after)after();app.requestDraw();}}),label);
 b.append(...[num('gridSize','Grid size (m)',0.5),num('rotateStep','Rotation step (°)',1),num('hillshadeOpacity','Hillshade strength',0.05),STATIC?null:num('mapOpacity','Map image opacity',0.05),
 bool('validate','Placement validation',()=>app.changed(false)),bool('snapSockets','Snap pieces by sockets'),bool('snapGrid','Snap to the grid'),bool('showGrid','Show grid'),
-bool('showAllRanges','Show every range circle'),bool('showGunRanges','Always show AA and coastal gun ranges'),STATIC?null:bool('showTopdown','Top-down renders'),bool('showNames','Names on structures'),
+bool('showAllRanges','Show every range circle'),STATIC?null:bool('showTopdown','Top-down renders'),bool('showNames','Names on structures'),
 el('label.rng','Drawing colour',el('input',{type:'color',value:S.drawColor,onchange:e=>{S.drawColor=e.target.value;app.saveSettings();}})),
 num('drawWidth','Drawing width (px)',1),
 STATIC?null:el('h3','Assets'),

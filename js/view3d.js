@@ -3,7 +3,7 @@ import{modelOf,buildModelGeometry,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
 import{footprintOf,isDrawnSpline,nearBorderEdge,GAME}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
-import{STATUS_COLORS,COASTAL_GUN_RANGE,rangeColor}from'./view.js';
+import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
 import{DEG,clamp,fmtM}from'./util.js';
 import{loadBushes}from'./data.js';
 const OBJ_CHUNK=25600;
@@ -581,7 +581,7 @@ labels.push({x,y:y-r,text:k+' '+(r/100).toFixed(0)+' m',col:rangeColor(k)});
 }
 syncMarks(){
 const app=this.app,L=app.mapLayers,S=app.settings,hd=this.hd;
-const rdz=!!L.rdz&&!(hd.hex&&hd.hex.inHexGrid===false),guns=!!(L.features&&(S.showGunRanges||S.showAllRanges));
+const rdz=!!L.rdz&&!(hd.hex&&hd.hex.inHexGrid===false),guns=!!(L.gunRanges||S.showAllRanges);
 const key=[hd.name,this.ex,rdz,guns].join('|');
 if(key===this.marksKey)return;
 this.marksKey=key;this.clearGroup(this.groups.marks);this.markLabels=[];
@@ -601,10 +601,10 @@ this.markLabels.push({x:(a[0]+b[0]+c[0]+d[0])/4,y:(a[1]+b[1]+c[1]+d[1])/4,text:'
 }
 this.groups.marks.add(this.drapedLine([...inner,inner[0]],45,this.rdzMats.line));
 }
-if(guns)for(const f of hd.features.facilities)if(f.kind==='coastal_gun')this.addRing(this.groups.marks,this.markLabels,f.p[0],f.p[1],COASTAL_GUN_RANGE,'Coastal gun');
+if(guns&&hd.features)for(const f of hd.features.facilities||[]){const mg=MAP_GUNS[f.kind];if(mg)this.addRing(this.groups.marks,this.markLabels,f.p[0],f.p[1],mg[0],mg[1]);}
 }
 syncRanges(){
-const app=this.app,S=app.settings,all=S.showAllRanges,guns=S.showGunRanges||all,G=app.tools.ghost,rings=[];
+const app=this.app,S=app.settings,all=S.showAllRanges,guns=app.mapLayers.gunRanges||all,G=app.tools.ghost,rings=[];
 const add=(it,onlyAA)=>{const def=app.catalog.get(it.code);for(const[k,r]of(def&&def._ranges)||[])if(!onlyAA||k==='AA range')rings.push([it.x,it.y,r,k]);};
 for(const it of app.visibleItems())if(it.type==='structure'){
 if(all||app.selection.has(it.id))add(it,false);

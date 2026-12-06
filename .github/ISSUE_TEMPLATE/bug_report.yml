@@ -1,0 +1,47 @@
+name: Bug report
+description: A placement check that is wrong, or anything else that does not work.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! Using **Help > Report a bug** in the planner fills in the hex, the spot and the selected pieces for you.
+        Please do not post personal information here - issues are public.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem?
+      options:
+        - "Planner says OK (green), the game refuses it"
+        - "Planner refuses it (red), the game allows it"
+        - "Wrong terrain / map object"
+        - "Wrong model, size or cost"
+        - "The site does not work (error, freeze, display)"
+        - "Something else"
+    validations:
+      required: true
+  - type: input
+    id: hex
+    attributes:
+      label: Hex
+  - type: input
+    id: location
+    attributes:
+      label: Spot (coordinates from the planner, or a town / landmark)
+  - type: textarea
+    id: pieces
+    attributes:
+      label: Pieces involved (and what the planner said)
+  - type: textarea
+    id: game
+    attributes:
+      label: What happens in the game?
+      description: The game's message (for example "Terrain unsuitable for structure"), and a screenshot if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Browser, steps to reproduce, or a saved plan file (File > Save) dragged in here.

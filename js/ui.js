@@ -20,7 +20,7 @@ Selection:['selectAll','selectLayer','selectNone','selectInvalid','-','moveToLay
 Blueprint:['bpSave','bpPanel','-','bpImport','bpExport'],
 View:['tgView3d','topDown','assetsGame','assetsOwn','-','fit','zoomIn','zoomOut','-','tgMap','tgTerrain','tgHillshade','tgContours','tgBlockers','tgFeatures','tgLabels','-',
 'tgGrid','tgRanges','tgValidate','tgTopdown'],
-Help:['controls','about'],
+Help:['controls','bugReport','about'],
 };
 if(STATIC){
 const drop=new Set(['assetsGame','assetsOwn','tgMap','tgTopdown']);
@@ -142,7 +142,10 @@ canvas.style.cursor=t.spaceDown||t.active==='pan'?(t.drag?'grabbing':'grab'):t.g
 }
 app.on('tool',updateCursor);app.on('ghost',updateCursor);
 const st={xy:el('span'),z:el('span'),slope:el('span'),what:el('span.what'),perf:el('span.perf')};
+st.bug=el('a.aboutlink',{href:'#',hidden:true,title:'Report a wrong placement check or another problem (opens a GitHub issue)',onclick:e=>{e.preventDefault();A.bugReport.run();}},'Report a bug');
+app.on('catalog',()=>{st.bug.hidden=!contactUrl(app);});
 $('statusbar').append(...[st.xy,st.z,st.slope,st.what,el('div.spacer'),st.perf,
+STATIC?st.bug:null,
 STATIC?el('a.aboutlink',{href:'#',title:'About this planner',onclick:e=>{e.preventDefault();A.about.run();}},'Fan-made - not affiliated with Siege Camp - About'):null].filter(Boolean));
 function status(x,y){
 st.xy.textContent=`x ${(x/100).toFixed(1)} m  y ${(y/100).toFixed(1)} m`;
@@ -587,21 +590,45 @@ tgLabels:tgLayer('labels','Place names'),
 tgGrid:tgSet('showGrid','Grid'),tgRanges:tgSet('showAllRanges','All range circles'),tgValidate:tgSet('validate','Placement validation',()=>app.changed(false)),
 tgTopdown:tgSet('showTopdown','Top-down renders'),
 controls:{label:'Controls',run:()=>app.openHub('Controls')},
+bugReport:{label:'Report a bug...',enabled:()=>!!contactUrl(app),run:()=>{const u=bugReportUrl(app);if(u)window.open(u,'_blank','noopener,noreferrer');}},
 about:{label:'About Hex Planner',run:()=>STATIC?aboutDialog(app):alert('Hex Planner - a private base planner on Foxhole\'s real terrain, with placement checks.')},
 };
+}
+function contactUrl(app){
+const c=app.info&&app.info.contact;
+return typeof c==='string'&&/^(https:\/\/|mailto:)/.test(c)?c:null;
+}
+function bugReportUrl(app){
+const c=contactUrl(app);
+if(!c||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/?$/.test(c))return c;
+const hd=app.hexData,m=v=>(v/100).toFixed(1);
+let x=0,y=0;
+if(app.is3D&&app.view3d){x=app.view3d.cam.target.x*100;y=app.view3d.cam.target.z*100;}
+else if(app.renderer){x=app.renderer.cam.cx;y=app.renderer.cam.cy;}
+const sel=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&i.code).slice(0,6);
+const pieces=sel.map(it=>{
+const def=app.catalog.get(it.code),r=app.statuses.get(it.id);
+return'- '+(def?def.title:it.code)+' ('+it.code+') at x '+m(it.x)+' m, y '+m(it.y)+' m, yaw '+Math.round(it.yaw)+'° - planner: '+
+(r?r.status+(r.reason?', '+r.reason:'')+(r.code?' ['+r.code+']':''):'not checked');
+}).join('\n');
+const q=new URLSearchParams({template:'bug_report.yml',title:'[Bug] '+(hd?(hd.hex.title||hd.name):'')+': ',
+hex:hd?(hd.hex.title||hd.name)+' ('+hd.name+')':'',location:'x '+m(x)+' m, y '+m(y)+' m (view centre, '+(app.is3D?'3D':'2D')+')',
+pieces:pieces||'(nothing selected)'});
+return c.replace(/\/?$/,'/new?')+q.toString();
 }
 function aboutDialog(app){
 const modal=document.getElementById('modal'),info=app.info||{};
 modal.textContent='';modal.hidden=false;
 const close=()=>{modal.hidden=true;modal.onclick=null;};
-const contact=typeof info.contact==='string'&&/^(https:\/\/|mailto:)/.test(info.contact)?info.contact:null;
+const contact=contactUrl(app);
 modal.append(el('div.dialog.about',el('div.hubhead',el('h2','About Hex Planner'),el('button.ic',{onclick:close},'✕')),
 el('p','A fan-made base planner for Foxhole: plan bunkers, trenches and facilities on the real terrain of every hex, with the game\'s placement checks.'),
 el('p','Not affiliated with or endorsed by Siege Camp. Foxhole is a trademark of Siege Camp.'),
 el('p','Terrain heights, map objects, structure sizes and placement rules are measured from the game. The ground colours, icons and 3D models are our own drawings - no game files are included.'),
 el('p.muted','Plans are saved in your browser only (and in files you save yourself); nothing is sent anywhere.'),
 el('p.muted','3D view: three.js (MIT licence, see vendor/three/LICENSE).'),
-contact?el('p',el('a',{href:contact,target:'_blank',rel:'noopener noreferrer'},'Contact')):null));
+contact?el('p','Found a wrong check or a problem? ',el('a',{href:bugReportUrl(app)||contact,target:'_blank',rel:'noopener noreferrer'},'Report a bug'),
+' (select the pieces first - their details are filled in for you).'):null));
 modal.onclick=e=>{if(e.target===modal)close();};
 }
 export{PLACEMENT_STATUS,STATUS_COLORS,LAYER_COUNT};

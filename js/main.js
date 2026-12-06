@@ -11,7 +11,7 @@ import{buildUI}from'./ui.js';
 const AUTOSAVE_KEY='hexplanner.autosave';
 const SETTINGS_KEY='hexplanner.settings';
 export const DEFAULT_SETTINGS={
-gridSize:2,showGrid:false,snapGrid:false,snapSockets:true,rotateStep:15,validate:true,showAllRanges:false,
+gridSize:2,showGrid:false,snapGrid:false,snapSockets:true,rotateStep:15,rotateSpeed:90,validate:true,showAllRanges:false,
 showTopdown:true,showNames:true,contourInterval:2,hillshadeOpacity:0.55,mapOpacity:0.85,drawColor:'#ffd54a',drawWidth:2,
 faction:'all',tier3:true,previous:true,upgrades:true,
 assets:'game',view:STATIC?'3d':'2d',drawDistance3d:2500,treeDistance3d:1500,exaggeration3d:1,trees3d:true,gameModels3d:true,gameModelsSharp:false,

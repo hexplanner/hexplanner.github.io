@@ -243,7 +243,7 @@ app.requestDraw();return;
 if(d&&d.kind==='rotate'){
 if(!d.pushed){app.history.push('Rotate');d.pushed=true;this.movingIds=new Set([d.it.id]);}
 let yaw=Math.atan2(y-d.it.y,x-d.it.x)/DEG;
-if(!e.shiftKey)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
+if(e.shiftKey)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
 d.it.yaw=normDeg(yaw);
 this.evalGhosts([d.it],this.movingIds);
 app.requestDraw();app.emit('selection');return;
@@ -306,20 +306,64 @@ app.project.items=app.project.items.filter(i=>i!==hit);
 app.selection.delete(hit.id);
 app.changed();
 }
-rotateBy(deg){
+holdRotate(dir,slow){
+const app=this.app,H=this.hold;
+if(H){H.dir=dir;H.slow=slow;return;}
+const ghost=!!this.ghost,items=ghost?[]:[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
+if(!ghost&&!items.length)return;
+if(!ghost){app.history.push('Rotate');this.movingIds=new Set(items.map(i=>i.id));}
+const h=this.hold={dir,slow,t:performance.now(),lastEval:0,items,ghost};
+const step=now=>{
+if(this.hold!==h)return;
+const dt=Math.max(0,Math.min(0.1,(now-h.t)/1000));h.t=Math.max(h.t,now);
+const deg=h.dir*(app.settings.rotateSpeed||90)*(h.slow?0.25:1)*dt;
+const check=now-h.lastEval>120;
+if(check)h.lastEval=now;
+if(deg)this.turn(deg,h.ghost?null:h.items,check);
+requestAnimationFrame(step);
+};
+requestAnimationFrame(step);
+}
+endHoldRotate(){
+const h=this.hold;
+if(!h)return;
+this.hold=null;
+if(h.ghost){if(this.ghost){this.updateGhost(this.ghost.x,this.ghost.y);this.app.requestDraw();}}
+else{this.movingIds=null;this.app.changed();}
+}
+turn(deg,items,check=true){
 const app=this.app;
-if(this.ghost){this.ghost.yaw=normDeg(this.ghost.yaw+deg);this.updateGhost(this.ghost.x,this.ghost.y);app.requestDraw();return;}
-const items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
-if(!items.length)return;
-app.history.push('Rotate');
-if(items.length===1&&items[0].type==='structure')items[0].yaw=normDeg(items[0].yaw+deg);
-else{
+if(!items){
+const G=this.ghost;
+if(!G)return;
+G.yaw=normDeg(G.yaw+deg);
+if(check)this.updateGhost(G.x,G.y);
+else for(const[k,r]of G.rel.entries()){
+const it=G.items[k],o=this.transformRel(r,G.x,G.y,G.yaw);
+if(it&&G.rel.length===1&&it.type==='structure'){it.yaw=o.yaw;delete it._polyKey;}
+else if(it){Object.assign(it,{x:o.x,y:o.y,yaw:o.yaw,pts:o.pts});delete it._polyKey;}
+}
+app.requestDraw();return;
+}
+this.rotateItems(items,deg);
+if(check)this.evalGhosts(items.filter(i=>i.type==='structure'),this.movingIds);
+app.requestDraw();app.emit('selection');
+}
+rotateItems(items,deg){
+if(items.length===1&&items[0].type==='structure'){items[0].yaw=normDeg(items[0].yaw+deg);return;}
 const pts=items.flatMap(i=>i.type==='structure'?[[i.x,i.y]]:i.pts),bb=aabb(pts),cx=(bb[0]+bb[2])/2,cy=(bb[1]+bb[3])/2;
 for(const i of items){
 if(i.type==='structure'){const[dx,dy]=rot(i.x-cx,i.y-cy,deg);i.x=cx+dx;i.y=cy+dy;i.yaw=normDeg(i.yaw+deg);}
 else i.pts=i.pts.map(([px,py])=>{const[dx,dy]=rot(px-cx,py-cy,deg);return[cx+dx,cy+dy];});
 }
 }
+rotateBy(deg){
+const app=this.app;
+if(this.ghost){this.ghost.yaw=normDeg(this.ghost.yaw+deg);this.updateGhost(this.ghost.x,this.ghost.y);app.requestDraw();return;}
+const items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
+if(!items.length)return;
+app.history.push('Rotate');
+this.rotateItems(items,deg);
 app.changed();
 }
 nudge(dx,dy){

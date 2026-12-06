@@ -367,7 +367,7 @@ if(items.length)b.append(el('h3',L.name),costTable(items));
 }
 function hubControls(b){
 const rows=[['Drag from library / click a tile','place a structure (Shift+click: keep placing)'],['Left click','select (Shift / Ctrl: add)'],['Drag','move (Alt+drag: duplicate)'],
-['Yellow handle','free rotate (Shift: no steps)'],['Q / E','rotate by the step (Shift: 1°)'],['Arrow keys','nudge 10 cm (Shift: 1 m)'],['Right click / Esc','cancel placing'],
+['Yellow handle','rotate freely (Shift: in steps)'],['Q / E (hold)','rotate smoothly (Shift: slower; Alt: one step)'],['Arrow keys','nudge 10 cm (Shift: 1 m)'],['Right click / Esc','cancel placing'],
 ['Mouse wheel','zoom'],['Space+drag / middle drag','pan'],['1 ... 0','active layer'],['Ctrl+Z / Ctrl+Y','undo / redo'],['Ctrl+C / X / V / D','copy / cut / paste / duplicate'],
 ['Delete','delete'],['Ctrl+A','select all'],['Ctrl+S','save project file'],['Ctrl+B','save selection as blueprint'],['F','fit the hex'],
 ...TOOLS.map(t=>[t.key.toUpperCase(),t.title.replace(/ \(.*/,'')])];
@@ -381,7 +381,7 @@ function hubSettings(b){
 const S=app.settings;
 const num=(key,label,step)=>el('label.rng',label,el('input.num',{type:'number',step,value:S[key],onchange:e=>{S[key]=+e.target.value;app.saveSettings();app.emit('settings');app.requestDraw();}}));
 const bool=(key,label,after)=>el('label.chk',el('input',{type:'checkbox',checked:S[key],onchange:e=>{S[key]=e.target.checked;app.saveSettings();app.emit('settings');if(after)after();app.requestDraw();}}),label);
-b.append(...[num('gridSize','Grid size (m)',0.5),num('rotateStep','Rotation step (°)',1),num('hillshadeOpacity','Hillshade strength',0.05),STATIC?null:num('mapOpacity','Map image opacity',0.05),
+b.append(...[num('gridSize','Grid size (m)',0.5),num('rotateStep','Rotation step (°)',1),num('rotateSpeed','Rotation speed, Q / E held (°/s)',5),num('hillshadeOpacity','Hillshade strength',0.05),STATIC?null:num('mapOpacity','Map image opacity',0.05),
 bool('validate','Placement validation',()=>app.changed(false)),bool('snapSockets','Snap pieces by sockets'),bool('snapGrid','Snap to the grid'),bool('showGrid','Show grid'),
 bool('showAllRanges','Show every range circle'),STATIC?null:bool('showTopdown','Top-down renders'),bool('showNames','Names on structures'),
 el('label.rng','Drawing colour',el('input',{type:'color',value:S.drawColor,onchange:e=>{S.drawColor=e.target.value;app.saveSettings();}})),
@@ -457,7 +457,7 @@ if(app.is3D){
 if(k==='o'){A.topDown.run();return;}
 if(k==='w'||k==='a'||k==='s'||k==='d'){app.view3d.panKey(k);return;}
 }
-if(k==='q'||k==='e'){const step=e.shiftKey?1:app.settings.rotateStep;app.tools.rotateBy(k==='q'?-step:step);return;}
+if(k==='q'||k==='e'){e.preventDefault();if(e.altKey)app.tools.rotateBy(k==='q'?-app.settings.rotateStep:app.settings.rotateStep);else app.tools.holdRotate(k==='q'?-1:1,e.shiftKey);return;}
 if(k==='f'){if(app.is3D)app.view3d.focusSelection();else A.fit.run();return;}
 if(e.key.startsWith('Arrow')){
 e.preventDefault();
@@ -468,7 +468,12 @@ return;
 const t=TOOLS.find(t=>t.key===k);
 if(t)app.tools.setTool(t.id);
 });
-window.addEventListener('keyup',e=>{if(e.code==='Space'){app.tools.spaceDown=false;updateCursor();}});
+window.addEventListener('keyup',e=>{
+if(e.code==='Space'){app.tools.spaceDown=false;updateCursor();}
+const k=e.key.toLowerCase();
+if(k==='q'||k==='e')app.tools.endHoldRotate();
+});
+window.addEventListener('blur',()=>app.tools.endHoldRotate());
 window.addEventListener('beforeunload',()=>storage('hexplanner.autosave',app.serialize()));
 app.on('view',()=>app.autosave());
 }

@@ -28,6 +28,14 @@ const k=this.hex.heightScale??100/128,off=this.hex.heightOffset??-32768*100/128,
 const sz=new Float32Array(this.z);
 for(let i=0;i<sz.length;i++){const v=d[i*ch];if(v){const r=v*k+off;if(r>sz[i])sz[i]=r;}}
 this.sz=sz;
+this.hasRocks=true;
+}
+rockTop(x,y){
+if(!this.hasRocks)return-Infinity;
+const ix=Math.round(this.gx(x)),iy=Math.round(this.gy(y));
+if(ix<0||iy<0||ix>=this.W||iy>=this.H)return-Infinity;
+const i=iy*this.W+ix;
+return this.sz[i]>this.z[i]?this.sz[i]:-Infinity;
 }
 surface(x,y){
 const fx=this.gx(x),fy=this.gy(y);

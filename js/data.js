@@ -58,7 +58,8 @@ let heightPng=null;
 if(has('height.png'))try{heightPng=await decodePNG(await fetchBuf(base+'height.png'));}catch(e){warnings.push('height.png: '+e.message);}
 if(heightPng&&!hex.size)hex.size=[heightPng.width,heightPng.height];
 const terrain=new Terrain(hex,heightPng);
-if(has('rocks.png'))try{terrain.setRocks(await decodePNG(await fetchBuf(base+'rocks.png')));}catch(e){warnings.push('rocks.png: '+e.message);}
+const rocksFile=has('rocks.png')?'rocks.png':!own&&has('rocktop.png')?'rocktop.png':null;
+if(rocksFile)try{terrain.setRocks(await decodePNG(await fetchBuf(base+rocksFile)));}catch(e){warnings.push(rocksFile+': '+e.message);}
 progress('masks');
 for(const[f,key]of[['water.png','water'],['road.png','road']]){
 if(!has(f))continue;
@@ -96,6 +97,7 @@ const bb=aabb(b.poly);
 const it={id:b.id,kind:b.kind||'mesh',asset:b.asset||'',k:b.k||objectClass(b),poly:b.poly,bb,convex:isConvex(b.poly),cx:(bb[0]+bb[2])/2,
 cy:(bb[1]+bb[3])/2,area:Math.abs(area(b.poly)),zMin:b.zMin,zMax:b.zMax,collides:b.collides!==false,profile:b.profile||'',
 surface:!!b.surface};
+if(!own&&terrain.hasRocks&&it.kind==='mesh'&&it.k==='rock'&&it.collides&&it.area>200e4)it.surface=true;
 if(it.kind==='decal')continue;
 prepared.push(it);
 blockerIndex.add(it);

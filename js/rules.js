@@ -1,4 +1,4 @@
-import{placePoly,aabb,polysOverlap,samplePoly,isConvex,pointInPoly,centroid,distPointSeg}from'./geom.js';
+import{placePoly,aabb,polysOverlap,samplePoly,isConvex,pointInPoly,centroid,distPointSeg,inset,circlePoly}from'./geom.js';
 import{fmtM,DEG}from'./util.js';
 export const RULES_VERSION=2;
 export const STATUS={VALID:'valid',WARNING:'warning',INVALID:'invalid'};
@@ -53,6 +53,7 @@ FOOTPRINT_INFO_DEFAULTS:{bCheckForLandscape:false,bCheckForObstructions:true},
 };
 export const DEFAULTS={
 OVERLAP_TOLERANCE_CM:5,
+ROCK_SURFACE_TOLERANCE_CM:10,
 SOCKET_JOIN_CM:30,
 LARGE_BLOCKER_M2:2000,
 ROAD_LIFT_CM:10,
@@ -211,9 +212,12 @@ const o=ctx.options;
 let best={z:h,kind:'landscape',h};
 if(ctx.roadValue&&ctx.roadValue(x,y)>=200&&h+o.ROAD_LIFT_CM<=zTop)best={z:h+o.ROAD_LIFT_CM,kind:'road',h};
 if(ctx.blockers)ctx.blockers.query([x,y,x,y],b=>{
-if(!b.collides||b.area>o.LARGE_BLOCKER_M2*1e4||!(b.zMax>best.z)||b.zMax>zTop)return;
+if(!b.collides||b.area>o.LARGE_BLOCKER_M2*1e4||!(b.zMax>best.z))return;
+if(!(b.surface&&ctx.rockTop)&&b.zMax>zTop)return;
 if(!pointInPoly(x,y,b.poly))return;
-best={z:b.zMax,kind:isBridgeBlocker(b)?'bridge':'blocker',h,blocker:b};
+const top=b.surface&&ctx.rockTop?ctx.rockTop(x,y):b.zMax;
+if(!(top>best.z)||top>zTop)return;
+best={z:top,kind:isBridgeBlocker(b)?'bridge':'blocker',h,blocker:b};
 });
 if(foundations&&g&&flag(g.def,'bIsBuiltOnFoundation')&&ctx.planned)ctx.planned.query([x,y,x,y],p=>{
 if(p.id===ctx.selfId||(ctx.ignoreIds&&ctx.ignoreIds.has(p.id))||!isFoundation(p.def)||!pointInPoly(x,y,p.poly))return;
@@ -290,6 +294,18 @@ if(c.role!=='footprint'||c.type!=='box'||!c.c||!c.e)continue;
 const info=Object.assign({},GAME.FOOTPRINT_INFO_DEFAULTS,c.info||{});
 add(c.c[0],c.c[1],c.e[0],c.e[1],(c.r&&c.r[1])||0,g.Pz+c.c[2]-c.e[2],g.Pz+c.c[2]+c.e[2],{info,footprintBox:true,src:c.src});
 }
+const gf=def.ghostFootprint;
+if(Array.isArray(gf)&&gf.length){
+g.footprintBoxes=shapes.splice(0);
+for(const f of gf){
+const box=f.t==='box',hz=box?f.e[2]:f.t==='capsule'?f.hh:f.r;
+const[cx,cy]=toWorld(f.c[0],f.c[1]),yaw=t.yaw+(f.yaw||0),z0=g.Pz+f.c[2]-hz,z1=g.Pz+f.c[2]+hz;
+if(box){add(f.c[0],f.c[1],f.e[0],f.e[1],f.yaw||0,z0,z1,{ghost:true});continue;}
+const poly=placePoly(circlePoly(f.r,12),{x:cx,y:cy,yaw});
+shapes.push({poly,bb:aabb(poly),convex:true,z0,z1,box:{cx,cy,hx:f.r,hy:f.r,yaw},ghost:true});
+}
+return shapes;
+}
 if(shapes.length)return shapes;
 const fp=footprintOf(def,t),poly=placePoly(fp,t),[x0,y0,x1,y1]=aabb(fp),zr=def.zRange||[0,def.height||300];
 const[cx,cy]=toWorld((x0+x1)/2,(y0+y1)/2);
@@ -363,7 +379,7 @@ if(!g.links.some(l=>l.links.some(p=>/RailwayTrack$/.test(p.def&&p.def.native))))
 {id:'C9',fn:checkSpline},
 {id:'C11',fn:checkObstruction},
 {id:'C12',fn(g,ctx){
-for(const s of g.shapes){
+for(const s of g.footprintBoxes||g.shapes){
 if(!s.footprintBox||!s.info.bCheckForLandscape)continue;
 let top=-Infinity,at=null;
 for(const[x,y]of samplePoly(s.poly,ctx.options.SAMPLE_STEP_CM/2,400)){const h=ctx.height(x,y);if(h>top){top=h;at=[x,y];}}
@@ -705,6 +721,13 @@ if(ctx.blockers)ctx.blockers.query(s.bb,b=>{
 if(!b.collides)return;
 if(b.zMax!==undefined&&!(b.zMax>s.z0+tol))return;
 if(b.zMin!==undefined&&!(b.zMin<zs1))return;
+if(b.surface&&ctx.rockTop){
+let top=-Infinity;
+for(const[x,y]of samplePoly(inset(s.poly,tol),ctx.rockStep,400))if(pointInPoly(x,y,b.poly))top=Math.max(top,ctx.rockTop(x,y));
+if(!(top>s.z0+o.ROCK_SURFACE_TOLERANCE_CM))return;
+if(b.area>o.LARGE_BLOCKER_M2*1e4){large=large||b;return;}
+hitB=b;hitDepth=Math.min(top,zs1)-s.z0;return true;
+}
 const ov=polysOverlap(s.poly,b.poly,tol,s.convex,b.convex);
 if(!ov.hit)return;
 const zov=Math.min(b.zMax??Infinity,zs1)-Math.max(b.zMin??-Infinity,s.z0);
@@ -965,6 +988,8 @@ waterSurface:terrain?(x,y)=>terrain.waterSurface(x,y):()=>-Infinity,
 isWater:terrain?(x,y)=>terrain.isWater(x,y):()=>false,
 isRoad:terrain?(x,y)=>terrain.isRoad(x,y):()=>false,
 roadValue:terrain&&terrain.road?(x,y)=>terrain.maskAt(terrain.road,x,y):null,
+rockTop:terrain&&terrain.hasRocks?(x,y)=>terrain.rockTop(x,y):null,
+rockStep:terrain?terrain.cell:100,
 inHex:inHex||(()=>true),
 inHexGrid:!(hex&&hex.inHexGrid===false),
 blockers:blockerIndex?{query:(bb,fn)=>blockerIndex.query(bb,fn)}:null,

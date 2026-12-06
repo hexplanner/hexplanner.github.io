@@ -16,11 +16,26 @@ const k=hex.heightScale??100/128,off=hex.heightOffset??-32768*100/128,ch=height.
 for(let i=0;i<this.z.length;i++){const v=d[i*ch]*k+off;this.z[i]=v;if(v<zmin)zmin=v;if(v>zmax)zmax=v;}
 }else{zmin=0;zmax=0;}
 this.zmin=zmin;this.zmax=zmax;
+this.sz=this.z;
 this.water=null;this.road=null;
 }
 gx(x){return(x-this.ox)/this.cell;}
 gy(y){return(y-this.oy)/this.cell;}
 get bounds(){return[this.ox,this.oy,this.ox+(this.W-1)*this.cell,this.oy+(this.H-1)*this.cell];}
+setRocks(png){
+if(!png||png.width!==this.W||png.height!==this.H)return;
+const k=this.hex.heightScale??100/128,off=this.hex.heightOffset??-32768*100/128,ch=png.channels,d=png.data;
+const sz=new Float32Array(this.z);
+for(let i=0;i<sz.length;i++){const v=d[i*ch];if(v){const r=v*k+off;if(r>sz[i])sz[i]=r;}}
+this.sz=sz;
+}
+surface(x,y){
+const fx=this.gx(x),fy=this.gy(y);
+if(fx<0||fy<0||fx>this.W-1||fy>this.H-1)return NaN;
+const ix=Math.min(this.W-2,Math.floor(fx)),iy=Math.min(this.H-2,Math.floor(fy)),tx=fx-ix,ty=fy-iy;
+const i=iy*this.W+ix,z=this.sz;
+return(z[i]*(1-tx)+z[i+1]*tx)*(1-ty)+(z[i+this.W]*(1-tx)+z[i+this.W+1]*tx)*ty;
+}
 height(x,y){
 const fx=this.gx(x),fy=this.gy(y);
 if(fx<0||fy<0||fx>this.W-1||fy>this.H-1)return NaN;

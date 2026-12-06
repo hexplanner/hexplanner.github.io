@@ -58,6 +58,7 @@ let heightPng=null;
 if(has('height.png'))try{heightPng=await decodePNG(await fetchBuf(base+'height.png'));}catch(e){warnings.push('height.png: '+e.message);}
 if(heightPng&&!hex.size)hex.size=[heightPng.width,heightPng.height];
 const terrain=new Terrain(hex,heightPng);
+if(has('rocks.png'))try{terrain.setRocks(await decodePNG(await fetchBuf(base+'rocks.png')));}catch(e){warnings.push('rocks.png: '+e.message);}
 progress('masks');
 for(const[f,key]of[['water.png','water'],['road.png','road']]){
 if(!has(f))continue;
@@ -93,7 +94,8 @@ for(const b of Array.isArray(blockers)?blockers:[]){
 if(!b||!Array.isArray(b.poly)||b.poly.length<3)continue;
 const bb=aabb(b.poly);
 const it={id:b.id,kind:b.kind||'mesh',asset:b.asset||'',k:b.k||objectClass(b),poly:b.poly,bb,convex:isConvex(b.poly),cx:(bb[0]+bb[2])/2,
-cy:(bb[1]+bb[3])/2,area:Math.abs(area(b.poly)),zMin:b.zMin,zMax:b.zMax,collides:b.collides!==false,profile:b.profile||''};
+cy:(bb[1]+bb[3])/2,area:Math.abs(area(b.poly)),zMin:b.zMin,zMax:b.zMax,collides:b.collides!==false,profile:b.profile||'',
+surface:!!b.surface};
 if(it.kind==='decal')continue;
 prepared.push(it);
 blockerIndex.add(it);
@@ -127,6 +129,7 @@ for(let p=1;p<np;p++){x+=d();y+=d();poly.push([x,y]);}
 const ob={k:kinds[tag],poly,c:flags&1?1:0};
 if(!(flags&8)){ob.z0=z0;ob.z1=z1;}
 if(flags&2)ob.hull=1;
+if(flags&16)ob.s=1;
 out.push(ob);
 }
 return out;
@@ -172,7 +175,7 @@ blockers.push({id:'o'+n++,kind:'foliage',k:'tree',asset:'tree',poly,zMin:z,zMax:
 continue;
 }
 if(!Array.isArray(o.poly))continue;
-blockers.push({id:'o'+n++,kind:OWN_KIND[o.k]||'mesh',k:o.k||'other',asset:o.k||'object',poly:o.poly,zMin:o.z0,zMax:o.z1,collides:o.c!==0,profile:o.c!==0?'simple':'none'});
+blockers.push({id:'o'+n++,kind:OWN_KIND[o.k]||'mesh',k:o.k||'other',asset:o.k||'object',poly:o.poly,zMin:o.z0,zMax:o.z1,collides:o.c!==0,profile:o.c!==0?'simple':'none',surface:!!o.s});
 }
 return{blockers,trees,bushes};
 }

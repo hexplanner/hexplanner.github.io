@@ -130,7 +130,7 @@ updateCamera(){
 const c=this.cam,cp=Math.cos(c.pitch);
 this.camera.position.set(c.target.x+c.dist*cp*Math.sin(c.yaw),c.target.y+c.dist*Math.sin(c.pitch),c.target.z+c.dist*cp*Math.cos(c.yaw));
 const T=this.hd&&this.hd.terrain;
-if(T){const g=T.height(this.camera.position.x*100,this.camera.position.z*100);if(isFinite(g)&&this.camera.position.y<g*this.ex/100+2)this.camera.position.y=g*this.ex/100+2;}
+if(T){const g=T.surface(this.camera.position.x*100,this.camera.position.z*100);if(isFinite(g)&&this.camera.position.y<g*this.ex/100+2)this.camera.position.y=g*this.ex/100+2;}
 this.camera.up.set(0,1,0);
 if(c.pitch>89*DEG)this.camera.up.set(-Math.sin(c.yaw),0,-Math.cos(c.yaw));
 this.camera.lookAt(c.target);
@@ -158,7 +158,7 @@ this.loadedEx=this.ex;
 for(let j0=0;j0<T.H-1;j0+=this.CH)for(let i0=0;i0<T.W-1;i0+=this.CH){
 const i1=Math.min(i0+this.CH,T.W-1),j1=Math.min(j0+this.CH,T.H-1);
 let zmin=Infinity,zmax=-Infinity;
-for(let j=j0;j<=j1;j+=4)for(let i=i0;i<=i1;i+=4){const z=T.z[j*T.W+i];if(z<zmin)zmin=z;if(z>zmax)zmax=z;}
+for(let j=j0;j<=j1;j+=4)for(let i=i0;i<=i1;i+=4){const z=T.sz[j*T.W+i];if(z<zmin)zmin=z;if(z>zmax)zmax=z;}
 const c={i0,i1,j0,j1,geo:{},mesh:new THREE.Mesh(undefined,this.terrainMat),step:0,
 box:new THREE.Box3(new THREE.Vector3((T.ox+i0*T.cell)/100,zmin*this.ex/100-5,(T.oy+j0*T.cell)/100),
 new THREE.Vector3((T.ox+i1*T.cell)/100,zmax*this.ex/100+5,(T.oy+j1*T.cell)/100))};
@@ -248,7 +248,7 @@ this.groundTex=tex;
 if(this.terrainMat){this.terrainMat.map=tex;this.terrainMat.needsUpdate=true;}
 }
 chunkGeometry(c,step){
-const T=this.hd.terrain,ex=this.ex,W=T.W,z=T.z,cs=T.cell;
+const T=this.hd.terrain,ex=this.ex,W=T.W,z=T.sz,cs=T.cell;
 const xs=[],ys=[];
 for(let i=c.i0;i<c.i1;i+=step)xs.push(i);xs.push(c.i1);
 for(let j=c.j0;j<c.j1;j+=step)ys.push(j);ys.push(c.j1);
@@ -337,6 +337,7 @@ buildObjChunk(b){
 b.built=true;
 const T=this.hd.terrain,s=new Soup();
 for(const o of b.objs){
+if(o.surface)continue;
 const col=OBJ_COLORS[o.k]||OBJ_COLORS.other,g0=T.height(o.cx,o.cy);
 const ground=isFinite(g0)?g0:(o.zMin||0);
 let z0=o.zMin,z1=o.zMax;
@@ -659,7 +660,7 @@ terrainHit(rc){
 const T=this.hd&&this.hd.terrain;
 if(!T)return null;
 const o=rc.ray.origin,d=rc.ray.direction,ex=this.ex;
-const below=t=>{const x=(o.x+d.x*t)*100,y=(o.z+d.z*t)*100,h=T.height(x,y);return isFinite(h)?(o.y+d.y*t)-h*ex/100:NaN;};
+const below=t=>{const x=(o.x+d.x*t)*100,y=(o.z+d.z*t)*100,h=T.surface(x,y);return isFinite(h)?(o.y+d.y*t)-h*ex/100:NaN;};
 const maxT=Math.max(20000,this.cam.dist*8);
 let t=0,prev=below(0),dt=Math.max(0.5,T.cell/100*0.75);
 for(let k=0;k<20000&&t<maxT;k++){

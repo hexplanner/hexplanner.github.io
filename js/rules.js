@@ -10,6 +10,7 @@ HEX_STRETCH_Y:0.99199271,
 NEAR_FACTOR:1.1547005,
 BORDER_NEAR_CM:6000,
 BORDER_HARD_CM:1750,
+RDZ_CM:15000,
 BORDER_OUT_SCALE:0.998425,
 BORDER_RULE2_SIZE:109827,
 SPLINE_BORDER_SIZE:110550,
@@ -111,6 +112,7 @@ export const PLANNER_STATUS={
 102:['OnLargeMesh','On / against a large rock or cliff mesh - its real surface is not in the data'],
 103:['TechRequired','Technology not unlocked yet'],
 104:['RuleError','Planner check failed'],
+105:['RapidDecayZone','Near border: will rapidly decay (not preventable)'],
 };
 export const LIVE_NOTE='depends on the live war';
 export const statusName=n=>(PLACEMENT_STATUS[n]||PLANNER_STATUS[n]||['Unknown'])[0];
@@ -198,6 +200,10 @@ const u=Math.abs(x/GAME.HEX_STRETCH_X),v=Math.abs(y/GAME.HEX_STRETCH_Y);
 return v<=size*Math.sqrt(3)/2&&u+v/Math.sqrt(3)<=size;
 }
 export const nearBorder=(x,y,m,inGrid=true)=>inGrid&&!insideHex(x,y,GAME.HEX_SIZE-GAME.NEAR_FACTOR*m);
+export function nearBorderEdge(m){
+const S=GAME.HEX_SIZE-GAME.NEAR_FACTOR*m,sx=GAME.HEX_STRETCH_X,sy=GAME.HEX_STRETCH_Y,h=S*Math.sqrt(3)/2;
+return[[S*sx,0],[S/2*sx,h*sy],[-S/2*sx,h*sy],[-S*sx,0],[-S/2*sx,-h*sy],[S/2*sx,-h*sy]];
+}
 function res(num,status,detail,extra){
 return Object.assign({num,code:statusName(num),status,reason:statusText(num),detail:detail||''},extra||{});
 }
@@ -543,6 +549,10 @@ if(g.def.techId)return live(103,'needs the tech "'+g.def.techId+'"');
 }},
 {id:'footprint',fn(g){
 if(!(Array.isArray(g.def.footprint)&&g.def.footprint.length>=3)&&!g.def.topdownBounds)return warn(101);
+}},
+{id:'RDZ',fn(g,ctx){
+if(prop(g.def,'bIgnoresRapidDecay')===true)return;
+if(nearBorder(g.t.x,g.t.y,GAME.RDZ_CM,ctx.inHexGrid!==false))return warn(105,'within '+fmtM(GAME.RDZ_CM,0)+' of the hex border');
 }},
 ];
 const short=n=>(n||'').split('/').pop();

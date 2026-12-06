@@ -20,6 +20,7 @@ Shippables:'#6a5f8a',Vehicle:'#4f6f4f',Item:'#806060',World:'#a04050',Bunker:'#7
 Liquids:'#3f6f8f',Other:'#6a6a6a',
 };
 const RANGE_SKIP=/SourceRadius|MinRadius|MaxRadius|Capsule|Sample|Footprint|MinUpgradeTargetDistance|MaxTargetDistance|ViewableDistance/i;
+const AA_RANGE={EmplacedAAC:['EmplacedAACGunner.MaxDistance',5],EmplacedAAW:['EmplacedAAWGunner.MaxDistance',5]};
 export class Catalog{
 constructor(json){
 this.json=json||{};
@@ -38,6 +39,8 @@ s._upgrade=!!s.upgradesFrom;
 s._sockets=connectSockets(s);
 s._allSockets=buildSockets(s);
 s._ranges=Object.entries(s.ranges||{}).filter(([k,v])=>v>0&&!RANGE_SKIP.test(k)).map(([k,v])=>[k.split('.').pop(),v]);
+const aa=AA_RANGE[s.code];
+if(aa&&s.ranges&&s.ranges[aa[0]]>0)s._ranges.unshift(['AA range',s.ranges[aa[0]]*aa[1]]);
 }
 }
 get(code){return this.byCode.get(code);}

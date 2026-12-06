@@ -1,6 +1,6 @@
 import{placePoly,hexPolygon,HEX_HALF_W,HEX_HALF_H}from'./geom.js';
 import{DEG,clamp}from'./util.js';
-import{footprintOf,isDrawnSpline,splineInfo}from'./rules.js';
+import{footprintOf,isDrawnSpline,splineInfo,nearBorderEdge,GAME}from'./rules.js';
 export const STATUS_COLORS={valid:'#43c46b',warning:'#ffb020',invalid:'#ff4d4d'};
 const BLOCKER_VECTOR_MIN_PX_PER_M=1.6;
 export class Camera{
@@ -81,6 +81,7 @@ g.fillStyle='rgba(8,9,11,0.72)';g.fill('evenodd');
 g.beginPath();hp.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();
 g.strokeStyle='#c9b27c';g.lineWidth=2*px;g.stroke();
 g.restore();
+if(L.rdz&&!(hd.hex&&hd.hex.inHexGrid===false))this.drawRdz(hp,px);
 if(L.features)this.drawFeatureMarkers(F,px);
 this.drawRanges(px);
 this.drawItems(px);
@@ -171,8 +172,45 @@ g.lineWidth=3;g.strokeStyle='rgba(0,0,0,0.75)';g.strokeText(r.name||'',sx,sy);
 g.fillStyle=town?'#f4e6c0':'#d8d2c0';g.fillText(r.name||'',sx,sy);
 }
 }
+drawRdz(hp,px){
+const g=this.g,inner=nearBorderEdge(GAME.RDZ_CM),path=()=>{
+g.beginPath();hp.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();
+inner.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();
+};
+g.save();
+path();g.fillStyle='rgba(210,60,40,0.16)';g.fill('evenodd');
+path();g.clip('evenodd');
+const step=Math.max(14*px,400),R=120000;
+g.beginPath();for(let d=-2*R;d<=2*R;d+=step){g.moveTo(d-R,-R);g.lineTo(d+R,R);}
+g.strokeStyle='rgba(230,80,60,0.28)';g.lineWidth=px;g.stroke();
+g.restore();
+g.beginPath();inner.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();
+g.strokeStyle='rgba(235,90,60,0.85)';g.lineWidth=1.5*px;g.setLineDash([10*px,6*px]);g.stroke();g.setLineDash([]);
+if(this.cam.scale*100>0.6){
+g.save();g.translate(0,inner[1][1]+20*px);g.scale(px,px);
+g.font='600 12px system-ui';g.fillStyle='rgba(240,110,80,0.95)';g.textAlign='center';
+g.fillText('RDZ - rapid decay within '+(GAME.RDZ_CM/100)+' m of the border',0,0);g.restore();
+}
+}
+rangeCircle(x,y,r,k,px){
+const g=this.g,col=rangeColor(k);
+g.beginPath();g.arc(x,y,r,0,2*Math.PI);
+g.fillStyle=col+'14';g.fill();
+g.strokeStyle=col+'cc';g.lineWidth=1.5*px;g.setLineDash([10*px,6*px]);g.stroke();g.setLineDash([]);
+if(r/px>60){
+g.save();g.translate(x,y-r);g.scale(px,px);
+g.font='11px system-ui';g.fillStyle=col;g.textAlign='center';g.fillText(k+' '+(r/100).toFixed(0)+' m',0,-4);g.restore();
+}
+}
 drawRanges(px){
-const app=this.app,g=this.g,all=app.settings.showAllRanges;
+const app=this.app,g=this.g,all=app.settings.showAllRanges,guns=app.settings.showGunRanges,hd=app.hexData;
+if(guns||all){
+if(hd&&app.mapLayers.features)for(const f of hd.features.facilities)if(f.kind==='coastal_gun')this.rangeCircle(f.p[0],f.p[1],COASTAL_GUN_RANGE,'Coastal gun',px);
+for(const it of app.visibleItems())if(it.type==='structure'&&!all&&!app.selection.has(it.id)){
+const def=app.catalog.get(it.code);
+for(const[k,r]of(def&&def._ranges)||[])if(k==='AA range')this.rangeCircle(it.x,it.y,r,k,px);
+}
+}
 if(!all&&!app.selection.size&&!app.tools.ghost)return;
 const list=[];
 for(const it of app.visibleItems())if(it.type==='structure'&&(all||app.selection.has(it.id)))list.push(it);
@@ -180,16 +218,7 @@ if(app.tools.ghost)for(const gi of app.tools.ghost.items)if(gi.type==='structure
 g.lineWidth=1.5*px;
 for(const it of list){
 const def=app.catalog.get(it.code);
-for(const[k,r]of(def&&def._ranges)||[]){
-g.beginPath();g.arc(it.x,it.y,r,0,2*Math.PI);
-const col=rangeColor(k);
-g.fillStyle=col+'14';g.fill();
-g.strokeStyle=col+'cc';g.setLineDash([10*px,6*px]);g.stroke();g.setLineDash([]);
-if(r/px>60){
-g.save();g.translate(it.x,it.y-r);g.scale(px,px);
-g.font='11px system-ui';g.fillStyle=col;g.textAlign='center';g.fillText(k+' '+(r/100).toFixed(0)+' m',0,-4);g.restore();
-}
-}
+for(const[k,r]of(def&&def._ranges)||[])this.rangeCircle(it.x,it.y,r,k,px);
 }
 }
 itemPoly(it){
@@ -297,7 +326,8 @@ if(b.kind==='foliage')return`rgba(28,62,30,${0.75*a})`;
 if(b.kind==='structure')return`rgba(120,70,50,${0.8*a})`;
 return`rgba(40,38,36,${0.8*a})`;
 }
+const COASTAL_GUN_RANGE=20000;
 function rangeColor(k){
-return{weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
+return{'AA range':'#ff9a3d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
 maintenance:'#9be37a',power:'#ffd54a',trigger:'#ff6bd5',ExplosionRadius:'#ff9b6b'}[k]||'#b0b0ff';
 }

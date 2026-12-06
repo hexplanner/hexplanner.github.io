@@ -46,6 +46,7 @@ STRUCT_DEFAULTS:{bIsBuiltOnLandscape:true,bIgnoreBuiltRoads:false,bCanOverlapSpa
 ConnectorMinLength:0,ConnectorMaxLength:800,ConnectorMinWidth:130,LinearAttachmentTolerance:10,
 MaxBuildOverlapDepth:0,MinDistanceToSameStructure:0,MapBoundaryBuildRule:0},
 SOCKET_DEFAULTS:{bDoLandscapeChecks:true,MaxHeightAboveLandscape:100,MaxDepthBelowLandscape:20},
+SOCKET_LANDSCAPE_NUDGE:50,
 CONNECTOR_DEFAULTS:{SurfaceSampleResolution:100,SurfaceSampleExtension:0,BuildFootprintShapeType:'Capsule',
 MinRadius:100,MaxRadius:100},
 FOOTPRINT_INFO_DEFAULTS:{bCheckForLandscape:false,bCheckForObstructions:true},
@@ -187,7 +188,7 @@ for(const s of S){
 const pr=Object.assign({},GAME.SOCKET_DEFAULTS,s.props||{});
 if(!all&&(!pr.bDoLandscapeChecks||pr.bDisabledInBuildGhost))continue;
 if(/PowerSocket|PipeInput|PipeOutput/i.test(s.name||''))continue;
-out.push({name:s.name,p:[s.p[0]>1?s.p[0]*k:s.p[0],s.p[1],s.p[2]||0],props:pr});
+out.push({name:s.name,p:[s.p[0]>1?s.p[0]*k:s.p[0],s.p[1],s.p[2]||0],yaw:s.yaw||0,props:pr});
 }
 return out;
 }
@@ -769,18 +770,19 @@ return;
 if(socks.length){
 for(const s of socks){
 const pr=s.props,maxH=pr.MaxHeightAboveLandscape,maxD=pr.MaxDepthBelowLandscape;
-const hit=surfaceAt(s.x,s.y,g,ctx,s.z+maxD,{water:false});
+const sx=s.nx,sy=s.ny,sz=s.nz;
+const hit=surfaceAt(sx,sy,g,ctx,sz+maxD,{water:false});
 if(hit.kind==='none')continue;
-const ws=ctx.waterSurface(s.x,s.y),water=ws>hit.h;
-const d=s.z-hit.h,inWindow=d>=0?d<maxH:-d<maxD;
+const ws=ctx.waterSurface(sx,sy),water=ws>hit.h;
+const d=sz-hit.h,inWindow=d>=0?d<maxH:-d<maxD;
 const onLand=hit.kind==='landscape'&&inWindow;
-const onQual=hit.z>=s.z-maxH&&qualifies(hit.kind,def);
-if(pr.bMustBeBuiltOnWater&&!water)return fail(41,short(s.name)+' is not over water',{at:[s.x,s.y]});
-if(pr.bDisallowBuildingOnWater&&water&&!(onLand||onQual))return fail(50,short(s.name)+' is over water',{at:[s.x,s.y]});
+const onQual=hit.z>=sz-maxH&&qualifies(hit.kind,def);
+if(pr.bMustBeBuiltOnWater&&!water)return fail(41,short(s.name)+' is not over water',{at:[sx,sy]});
+if(pr.bDisallowBuildingOnWater&&water&&!(onLand||onQual))return fail(50,short(s.name)+' is over water',{at:[sx,sy]});
 if(onLand||(water&&onWater)||onQual)continue;
 const why=hit.kind==='landscape'?(d>=0?fmtM(d,2)+' above the ground (max '+fmtM(maxH,2)+')':fmtM(-d,2)+' below the ground (max '+fmtM(maxD,2)+')')
 :'on '+surfaceTitle(hit);
-return fail(fc,short(s.name)+' '+why,{at:[s.x,s.y]});
+return fail(fc,short(s.name)+' '+why,{at:[sx,sy]});
 }
 return;
 }
@@ -927,7 +929,10 @@ g.splineZ=d=>g.zStart+(g.zEnd-g.zStart)*(len>0?d/len:0);
 const sockW=list=>list.map(so=>{
 const[wx,wy]=g.toWorld(so.p[0],so.p[1]);
 const base=spline?g.splineZ(Math.max(0,Math.min(len,so.p[0]-spline.s0))):g.Pz+gx*(wx-t.x)+gy*(wy-t.y);
-return Object.assign({},so,{x:wx,y:wy,z:base+(so.p[2]||0)});
+const a=(so.yaw||0)*Math.PI/180,N=GAME.SOCKET_LANDSCAPE_NUDGE;
+const[nx,ny]=g.toWorld(so.p[0]+N*Math.cos(a),so.p[1]+N*Math.sin(a));
+const nbase=spline?base:g.Pz+gx*(nx-t.x)+gy*(ny-t.y);
+return Object.assign({},so,{x:wx,y:wy,z:base+(so.p[2]||0),nx,ny,nz:nbase+(so.p[2]||0)});
 });
 g.landSocketsW=sockW(landSockets(def,t));
 g.allSocketsW=sockW(landSockets(def,t,true));

@@ -326,8 +326,8 @@ if(b.kind==='foliage')return`rgba(28,62,30,${0.75*a})`;
 if(b.kind==='structure')return`rgba(120,70,50,${0.8*a})`;
 return`rgba(40,38,36,${0.8*a})`;
 }
-const COASTAL_GUN_RANGE=20000;
-function rangeColor(k){
+export const COASTAL_GUN_RANGE=20000;
+export function rangeColor(k){
 return{'AA range':'#ff9a3d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
 maintenance:'#9be37a',power:'#ffd54a',trigger:'#ff6bd5',ExplosionRadius:'#ff9b6b'}[k]||'#b0b0ff';
 }

@@ -1,9 +1,9 @@
 import*as THREE from'three';
 import{modelOf,buildModelGeometry,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
-import{footprintOf,isDrawnSpline}from'./rules.js';
+import{footprintOf,isDrawnSpline,nearBorderEdge,GAME}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
-import{STATUS_COLORS}from'./view.js';
+import{STATUS_COLORS,COASTAL_GUN_RANGE,rangeColor}from'./view.js';
 import{DEG,clamp,fmtM}from'./util.js';
 import{loadBushes}from'./data.js';
 const OBJ_CHUNK=25600;
@@ -35,7 +35,7 @@ this.sun=new THREE.DirectionalLight(0xfff1dc,2.3);
 this.sun.position.set(-0.75,1.1,-0.75);
 this.scene.add(this.sun);
 this.groups={};
-for(const k of['terrain','water','objects','trees','planned','ghost','overlay']){this.groups[k]=new THREE.Group();this.scene.add(this.groups[k]);}
+for(const k of['terrain','water','objects','trees','planned','ghost','overlay','marks','ranges']){this.groups[k]=new THREE.Group();this.scene.add(this.groups[k]);}
 this.cam={target:new THREE.Vector3(0,0,0),dist:2600,yaw:0,pitch:55*DEG};
 this.active=false;this.hd=null;this.queue=[];this.planned=new Map();this.ghostMeshes=[];
 this.modelCache=new Map();this.edgeCache=new Map();
@@ -145,8 +145,8 @@ for(const o of[...g.children]){g.remove(o);o.traverse(n=>{if(n.geometry&&!n.user
 }
 loadHex(hd){
 this.hd=hd;
-for(const k of['terrain','water','objects','trees','planned','ghost','overlay'])this.clearGroup(this.groups[k]);
-this.planned.clear();this.ghostMeshes=[];
+for(const k of['terrain','water','objects','trees','planned','ghost','overlay','marks','ranges'])this.clearGroup(this.groups[k]);
+this.planned.clear();this.ghostMeshes=[];this.marksKey=this.rangesKey=null;this.markLabels=[];this.rangeLabels=[];
 this.modelCache.clear();this.edgeCache.clear();
 if(!hd)return;
 const T=hd.terrain,cellM=T.cell/100;
@@ -527,18 +527,96 @@ const o=it.type==='structure'?this.makeStructure(it,validate&&it._status?it._sta
 if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}
 }
 if(app.tools.draft){const o=this.makeShape(app.tools.draft,false);if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}}
-const list=[];
-for(const it of app.visibleItems())if(it.type==='structure'&&(app.settings.showAllRanges||app.selection.has(it.id)))list.push(it);
-if(G)for(const gi of G.items)if(gi.type==='structure')list.push(gi);
-for(const it of list){
-const def=app.catalog.get(it.code);
-for(const[k,r]of(def&&def._ranges)||[]){
-const pts=[],n=96;
-for(let s=0;s<=n;s++){const x=it.x+r*Math.cos(s/n*2*Math.PI),y=it.y+r*Math.sin(s/n*2*Math.PI),z=this.hd.terrain.height(x,y);pts.push(this.v3(x,y,(isFinite(z)?z:0)+30));}
-const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),this.mats.range);l.computeLineDistances();l.renderOrder=6;
-this.groups.ghost.add(l);this.ghostMeshes.push(l);void k;
+this.syncMarks();
+this.syncRanges();
 }
+surfaceZ(x,y){
+const T=this.hd.terrain,z=T.height(x,y),g=isFinite(z)?z:0;
+return T.seaLevel!=null&&T.hasHeight?Math.max(g,T.seaLevel):g;
 }
+drapedLine(path,lift,mat){
+const pts=[];
+for(let k=0;k<path.length-1;k++){
+const a=path[k],b=path[k+1],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1000));
+for(let s=0;s<n;s++){const x=a[0]+(b[0]-a[0])*s/n,y=a[1]+(b[1]-a[1])*s/n;pts.push(this.v3(x,y,this.surfaceZ(x,y)+lift));}
+}
+const e=path[path.length-1];pts.push(this.v3(e[0],e[1],this.surfaceZ(e[0],e[1])+lift));
+const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),mat);
+if(mat.isLineDashedMaterial)l.computeLineDistances();
+l.renderOrder=6;
+return l;
+}
+drapedSheet(fn,cols,rows,mat){
+const pos=[],idx=[];
+for(let r=0;r<=rows;r++)for(let c=0;c<=cols;c++){
+const[x,y]=fn(c/cols,r/rows),v=this.v3(x,y,this.surfaceZ(x,y)+35);
+pos.push(v.x,v.y,v.z);
+}
+for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+const a=r*(cols+1)+c,b=a+1,d=a+cols+1,e=d+1;
+idx.push(a,d,b,b,d,e);
+}
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setIndex(idx);
+const m=new THREE.Mesh(geo,mat);m.renderOrder=3;
+return m;
+}
+rangeMats(k){
+this.rangeMatCache=this.rangeMatCache||new Map();
+if(!this.rangeMatCache.has(k)){
+const col=new THREE.Color(rangeColor(k));
+this.rangeMatCache.set(k,{
+line:new THREE.LineDashedMaterial({color:col,dashSize:6,gapSize:4,depthTest:false,transparent:true,opacity:0.9}),
+fill:new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:0.1,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4})});
+}
+return this.rangeMatCache.get(k);
+}
+addRing(group,labels,x,y,r,k){
+const M=this.rangeMats(k),n=Math.max(48,Math.min(160,Math.round(r/400)));
+const circ=Array.from({length:n+1},(_,s)=>[x+r*Math.cos(s/n*2*Math.PI),y+r*Math.sin(s/n*2*Math.PI)]);
+group.add(this.drapedLine(circ,45,M.line));
+const rows=Math.max(3,Math.round(r/2500));
+group.add(this.drapedSheet((u,v)=>{const a=u*2*Math.PI,rr=r*v;return[x+rr*Math.cos(a),y+rr*Math.sin(a)];},n,rows,M.fill));
+labels.push({x,y:y-r,text:k+' '+(r/100).toFixed(0)+' m',col:rangeColor(k)});
+}
+syncMarks(){
+const app=this.app,L=app.mapLayers,S=app.settings,hd=this.hd;
+const rdz=!!L.rdz&&!(hd.hex&&hd.hex.inHexGrid===false),guns=!!(L.features&&(S.showGunRanges||S.showAllRanges));
+const key=[hd.name,this.ex,rdz,guns].join('|');
+if(key===this.marksKey)return;
+this.marksKey=key;this.clearGroup(this.groups.marks);this.markLabels=[];
+if(rdz){
+const outer=hexPolygon(),inner=nearBorderEdge(GAME.RDZ_CM);
+this.rdzMats=this.rdzMats||{
+fill:new THREE.MeshBasicMaterial({color:0xd23c28,transparent:true,opacity:0.22,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4}),
+line:new THREE.LineDashedMaterial({color:0xff6a48,dashSize:10,gapSize:6,depthTest:false,transparent:true,opacity:1})};
+for(let k=0;k<6;k++){
+const a=outer[k],b=outer[(k+1)%6],c=inner[k],d=inner[(k+1)%6];
+const cols=Math.max(4,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/1500));
+this.groups.marks.add(this.drapedSheet((u,v)=>{
+const ox=a[0]+(b[0]-a[0])*u,oy=a[1]+(b[1]-a[1])*u,ix=c[0]+(d[0]-c[0])*u,iy=c[1]+(d[1]-c[1])*u;
+return[ox+(ix-ox)*v,oy+(iy-oy)*v];
+},cols,4,this.rdzMats.fill));
+this.markLabels.push({x:(a[0]+b[0]+c[0]+d[0])/4,y:(a[1]+b[1]+c[1]+d[1])/4,text:'RDZ - rapid decay within '+(GAME.RDZ_CM/100)+' m of the border',col:'#f06e50'});
+}
+this.groups.marks.add(this.drapedLine([...inner,inner[0]],45,this.rdzMats.line));
+}
+if(guns)for(const f of hd.features.facilities)if(f.kind==='coastal_gun')this.addRing(this.groups.marks,this.markLabels,f.p[0],f.p[1],COASTAL_GUN_RANGE,'Coastal gun');
+}
+syncRanges(){
+const app=this.app,S=app.settings,all=S.showAllRanges,guns=S.showGunRanges||all,G=app.tools.ghost,rings=[];
+const add=(it,onlyAA)=>{const def=app.catalog.get(it.code);for(const[k,r]of(def&&def._ranges)||[])if(!onlyAA||k==='AA range')rings.push([it.x,it.y,r,k]);};
+for(const it of app.visibleItems())if(it.type==='structure'){
+if(all||app.selection.has(it.id))add(it,false);
+else if(guns)add(it,true);
+}
+if(G)for(const gi of G.items)if(gi.type==='structure')add(gi,false);
+const key=this.ex+'|'+rings.map(r=>r.map(v=>typeof v==='number'?Math.round(v):v).join(',')).join(';');
+if(key===this.rangesKey)return;
+this.rangesKey=key;
+for(const o of[...this.groups.ranges.children])this.disposeObj(this.groups.ranges,o);
+this.rangeLabels=[];
+for(const[x,y,r,k]of rings)this.addRing(this.groups.ranges,this.rangeLabels,x,y,r,k);
 }
 disposeObj(g,o){
 g.remove(o);
@@ -613,6 +691,8 @@ if(L.features){
 for(const b of F.bases)label(b.p[0],b.p[1],b.title||'Base','600 12px system-ui','#fff',b.team===0?'#5d8a4a':b.team===1?'#3f6fb0':'#999',1800);
 for(const f of F.fields)label(f.p[0],f.p[1],(f.title||f.class||'Field').replace(/^BP|_C$/g,''),'11px system-ui','#f0c040',null,900);
 }
+for(const m of this.markLabels||[])label(m.x,m.y,m.text,'600 12px system-ui',m.col,null,m.text.startsWith('RDZ')?2500:2200);
+for(const m of this.rangeLabels||[])label(m.x,m.y,m.text,'11px system-ui',m.col,null,1500);
 for(const it of app.visibleItems())if(it.type==='shape'&&it.shape==='text'&&it.pts&&it.pts[0]){
 const z=T.height(it.pts[0][0],it.pts[0][1]),s=this.project(it.pts[0][0],it.pts[0][1],(isFinite(z)?z:0)+100);
 if(s){g.font=(it.size||16)+'px system-ui';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,0.7)';g.strokeText(it.text||'',s[0],s[1]);g.fillStyle=it.color||'#ffd54a';g.fillText(it.text||'',s[0],s[1]);}

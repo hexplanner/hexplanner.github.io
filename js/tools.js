@@ -1,0 +1,397 @@
+import{rot,pointInPoly,distPointSeg,aabb,placePoly}from'./geom.js';
+import{newId,normDeg,DEG}from'./util.js';
+import{evaluate,itemSockets,isDrawnSpline,splineInfo}from'./rules.js';
+import{fmtM}from'./util.js';
+import{STATUS_COLORS}from'./view.js';
+import{socketsMatch}from'./catalog.js';
+export const TOOLS=[
+{id:'select',title:'Select / move (V)',key:'v',icon:'↖'},
+{id:'pan',title:'Pan (H, or hold Space / middle mouse)',key:'h',icon:'✋'},
+{id:'text',title:'Text (T)',key:'t',icon:'T'},
+{id:'brush',title:'Brush (P)',key:'p',icon:'✎'},
+{id:'rect',title:'Rectangle (R)',key:'r',icon:'▭'},
+{id:'circle',title:'Circle (C)',key:'c',icon:'○'},
+{id:'polygon',title:'Polygon (G) - click points, double-click / Enter to close',key:'g',icon:'⬠'},
+{id:'line',title:'Line (L)',key:'l',icon:'╱'},
+{id:'ruler',title:'Ruler / range circle (U)',key:'u',icon:'⌀'},
+{id:'eraser',title:'Eraser (X)',key:'x',icon:'⌫'},
+];
+const SNAP_PX=18,SNAP_MIN_CM=150,SNAP_MAX_TURN=95;
+export class Tools{
+constructor(app){
+this.app=app;this.active='select';this.ghost=null;this.drag=null;this.draft=null;this.movingIds=null;
+this.snapMark=null;this.marquee=null;this.spaceDown=false;this.cursor=[0,0];
+}
+setTool(id){
+this.cancelGhost();this.draft=null;this.active=id;
+this.app.emit('tool');this.app.requestDraw();
+}
+startGhost(items,{keep=false,label='Place'}={}){
+this.draft=null;
+const rel=items.map(i=>{const c=JSON.parse(JSON.stringify(i));delete c.id;delete c._poly;delete c._polyKey;delete c._status;return c;});
+this.ghost={rel,items:[],yaw:0,keep,label,x:this.cursor[0],y:this.cursor[1]};
+this.updateGhost(this.cursor[0],this.cursor[1]);
+this.app.emit('ghost');this.app.requestDraw();
+}
+cancelGhost(){if(this.ghost){this.ghost=null;this.snapMark=null;this.app.emit('ghost');this.app.requestDraw();}}
+updateGhost(x,y){
+const G=this.ghost;
+if(!G)return;
+const app=this.app,single=G.rel.length===1&&G.rel[0].type==='structure';
+let ax=x,ay=y,yaw=G.yaw;
+if(app.settings.snapGrid&&!single)[ax,ay]=this.gridSnap(ax,ay);
+G.items=G.rel.map(r=>this.transformRel(r,ax,ay,yaw));
+this.snapMark=null;
+if(single){
+const it=G.items[0];
+const s=app.settings.snapSockets?this.socketSnap(it,null):null;
+if(s){Object.assign(it,{x:s.x,y:s.y,yaw:s.yaw});this.snapMark=s.mark;}
+else if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);
+}
+this.evalGhosts(G.items,null);
+G.x=x;G.y=y;
+}
+transformRel(r,ax,ay,yaw){
+const o=JSON.parse(JSON.stringify(r));
+if(o.type==='structure'){const[dx,dy]=rot(r.x,r.y,yaw);o.x=ax+dx;o.y=ay+dy;o.yaw=normDeg((r.yaw||0)+yaw);}
+else o.pts=(r.pts||[]).map(([px,py])=>{const[dx,dy]=rot(px,py,yaw);return[ax+dx,ay+dy];});
+return o;
+}
+evalGhosts(items,ignoreIds){
+const app=this.app;
+for(const it of items)if(it.type==='structure'){
+const def=app.catalog.get(it.code);
+it._status=app.settings.validate?evaluate(def,it,app.makeCtx({selfId:it.id,ignoreIds})):null;
+}
+}
+placeGhost(){
+const G=this.ghost,app=this.app;
+if(!G||!G.items.length)return;
+app.history.push(G.label);
+const ids=[];
+for(const it of G.items){
+const o=Object.assign({},it,{id:newId(),layer:app.project.activeLayer});
+delete o._status;delete o._poly;delete o._polyKey;
+app.project.items.push(o);ids.push(o.id);
+}
+app.changed();
+app.setSelection(ids);
+if(!G.keep)this.cancelGhost();else this.updateGhost(G.x,G.y);
+}
+splineGhost(){
+const G=this.ghost;
+if(!G||G.items.length!==1||G.items[0].type!=='structure')return null;
+const it=G.items[0],def=this.app.catalog.get(it.code);
+return def&&isDrawnSpline(def)?{it,def,info:splineInfo(def)}:null;
+}
+dragSpline(d,x,y,e){
+const app=this.app,sg=this.splineGhost();
+if(!sg)return;
+const{it,def}=sg;
+if(!d.moved&&Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<4)return;
+d.moved=true;
+let ex=x,ey=y;
+this.splineEnd=null;
+if(app.settings.snapSockets){
+const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale),front=(def._sockets||[]).filter(s=>s.p[0]>1);
+let best=null;
+app.plannedIndex.query([x-R,y-R,x+R,y+R],o=>{
+for(const so of itemSockets(o.def,o.t)){
+const[wx,wy]=rot(so.p[0],so.p[1],o.t.yaw),sx=o.t.x+wx,sy=o.t.y+wy,dd=Math.hypot(sx-x,sy-y);
+if(dd<=R&&(!best||dd<best.d)&&front.some(f=>socketsMatch(f,so)))best={d:dd,x:sx,y:sy};
+}
+});
+if(best){ex=best.x;ey=best.y;this.splineEnd=[ex,ey];}
+}
+if(!this.splineEnd&&app.settings.snapGrid)[ex,ey]=this.gridSnap(ex,ey);
+let yaw=Math.atan2(ey-d.y0,ex-d.x0)/DEG;
+if(e&&e.shiftKey&&!this.splineEnd)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
+const len=this.splineEnd?Math.hypot(ex-d.x0,ey-d.y0):Math.hypot(ex-d.x0,ey-d.y0)*Math.cos((yaw-Math.atan2(ey-d.y0,ex-d.x0)/DEG)*DEG);
+Object.assign(it,{x:d.x0,y:d.y0,yaw:normDeg(yaw),len:Math.max(10,Math.round(len))});
+this.ghost.yaw=0;
+this.evalGhosts([it],null);
+}
+gridSnap(x,y){const s=this.app.settings.gridSize*100;return[Math.round(x/s)*s,Math.round(y/s)*s];}
+socketSnap(it,ignore){
+const app=this.app,def=app.catalog.get(it.code);
+if(!def||!def._sockets||!def._sockets.length)return null;
+const own=isDrawnSpline(def)&&!(it.len>0)?itemSockets(def,it).filter(s=>Math.abs(s.p[0])<1):itemSockets(def,it);
+if(!own.length)return null;
+const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale);
+const reach=Math.max(def._bb[2]-def._bb[0],def._bb[3]-def._bb[1])+R;
+let best=null;
+app.plannedIndex.query([it.x-reach,it.y-reach,it.x+reach,it.y+reach],o=>{
+if(ignore&&ignore.has(o.id))return;
+if(!o.def||!o.def._sockets)return;
+for(const so of itemSockets(o.def,o.t)){
+const[wx,wy]=rot(so.p[0],so.p[1],o.t.yaw),wsx=o.t.x+wx,wsy=o.t.y+wy;
+for(const s of own){
+if(!socketsMatch(s,so))continue;
+const yaw=normDeg(o.t.yaw+(so.yaw||0)+180-(s.yaw||0));
+const turn=Math.abs(normDeg(yaw-it.yaw));
+if(turn>SNAP_MAX_TURN)continue;
+const[mx,my]=rot(s.p[0],s.p[1],it.yaw);
+const d=Math.hypot(it.x+mx-wsx,it.y+my-wsy);
+if(d>R)continue;
+const score=d+turn*2;
+if(!best||score<best.score){
+const[nx,ny]=rot(s.p[0],s.p[1],yaw);
+best={score,x:wsx-nx,y:wsy-ny,yaw,mark:[wsx,wsy]};
+}
+}
+}
+});
+return best;
+}
+hitItem(x,y){
+const app=this.app,px=1/app.renderer.cam.scale,items=app.visibleItems().filter(i=>!app.layerLocked(i.layer));
+for(let i=items.length-1;i>=0;i--){
+const it=items[i];
+if(it.type==='structure'){if(pointInPoly(x,y,app.renderer.itemPoly(it)))return it;}
+else if(hitShape(it,x,y,6*px))return it;
+}
+return null;
+}
+rotateHandle(){
+const app=this.app;
+if(app.selection.size!==1)return null;
+const it=app.itemById([...app.selection][0]);
+if(!it||it.type!=='structure')return null;
+const def=app.catalog.get(it.code),px=1/app.renderer.cam.scale;
+const r=(def?Math.max(def._bb[2],def._bb[3],-def._bb[0],-def._bb[1]):100)+28*px;
+const[dx,dy]=rot(r,0,it.yaw);
+return{it,x:it.x+dx,y:it.y+dy,r:7*px};
+}
+down(e,x,y){
+const app=this.app;
+if(e.button===1||this.spaceDown||(this.active==='pan'&&e.button===0)){this.drag={kind:'pan',sx:e.clientX,sy:e.clientY};return;}
+if(e.button===2){if(this.ghost)this.cancelGhost();else if(this.draft){this.finishDraft();}return;}
+if(e.button!==0)return;
+if(this.ghost){
+let sg=this.splineGhost();
+if(sg){this.cursor=[x,y];this.updateGhost(x,y);sg=this.splineGhost();}
+if(sg){this.drag={kind:'spline',x0:sg.it.x,y0:sg.it.y,moved:false};return;}
+this.cursor=[x,y];this.updateGhost(x,y);
+this.placeGhost();return;
+}
+const tool=this.active;
+if(tool==='select'){
+const h=this.rotateHandle();
+if(h&&Math.hypot(x-h.x,y-h.y)<h.r*1.6){this.drag={kind:'rotate',it:h.it,yaw0:h.it.yaw,pushed:false};return;}
+const hit=this.hitItem(x,y);
+if(hit){
+if(e.shiftKey||e.ctrlKey){app.toggleSelect(hit.id);if(!app.selection.has(hit.id))return;}
+else if(!app.selection.has(hit.id))app.setSelection([hit.id]);
+const ids=[...app.selection].filter(id=>{const i=app.itemById(id);return i&&!app.layerLocked(i.layer);});
+this.drag={kind:'move',x0:x,y0:y,ids,orig:ids.map(id=>JSON.parse(JSON.stringify(app.itemById(id)))),moved:false,alt:e.altKey};
+return;
+}
+if(!e.shiftKey)app.setSelection([]);
+this.marquee=[x,y,x,y];this.drag={kind:'marquee',add:e.shiftKey};
+return;
+}
+if(tool==='eraser'){this.drag={kind:'erase',pushed:false};this.eraseAt(x,y);return;}
+if(tool==='text'){
+const text=prompt('Text:');
+if(text)app.addItems([{type:'shape',shape:'text',pts:[[x,y]],text,color:app.settings.drawColor,size:16}],'Add text');
+return;
+}
+const pt=app.settings.snapGrid&&tool!=='brush'?this.gridSnap(x,y):[x,y];
+if(tool==='polygon'){
+if(!this.draft)this.draft={type:'shape',shape:'polygon',pts:[pt,pt.slice()],color:app.settings.drawColor,width:app.settings.drawWidth};
+else this.draft.pts.push(pt.slice());
+app.requestDraw();return;
+}
+this.draft={type:'shape',shape:tool,pts:[pt,pt.slice()],color:tool==='ruler'?'#7fd3ff':app.settings.drawColor,width:app.settings.drawWidth};
+this.drag={kind:'draw'};
+}
+move(e,x,y){
+const app=this.app;
+this.cursor=[x,y];
+const d=this.drag;
+if(d&&d.kind==='pan'){
+const cam=app.renderer.cam;
+cam.cx-=(e.clientX-d.sx)/cam.scale;cam.cy-=(e.clientY-d.sy)/cam.scale;d.sx=e.clientX;d.sy=e.clientY;
+app.requestDraw();app.emit('view');return;
+}
+if(d&&d.kind==='spline'&&this.ghost){this.dragSpline(d,x,y,e);app.requestDraw();return;}
+if(this.ghost){this.updateGhost(x,y);app.requestDraw();return;}
+if(d&&d.kind==='move'){
+let dx=x-d.x0,dy=y-d.y0;
+if(!d.moved&&Math.hypot(dx,dy)*app.renderer.cam.scale<3)return;
+if(!d.moved){d.moved=true;app.history.push(d.alt?'Duplicate':'Move');if(d.alt)this.duplicateForDrag(d);this.movingIds=new Set(d.ids);}
+const single=d.orig.length===1&&d.orig[0].type==='structure';
+if(app.settings.snapGrid&&!single){
+const o=d.orig.find(i=>i.type==='structure')||d.orig[0],ax=o.type==='structure'?o.x:o.pts[0][0],ay=o.type==='structure'?o.y:o.pts[0][1];
+const[sx,sy]=this.gridSnap(ax+dx,ay+dy);dx=sx-ax;dy=sy-ay;
+}
+this.snapMark=null;
+d.ids.forEach((id,k)=>{
+const it=app.itemById(id),o=d.orig[k];
+if(it.type==='structure'){it.x=o.x+dx;it.y=o.y+dy;}
+else it.pts=o.pts.map(p=>[p[0]+dx,p[1]+dy]);
+});
+if(single){
+const it=app.itemById(d.ids[0]);
+const s=app.settings.snapSockets?this.socketSnap(it,this.movingIds):null;
+if(s){it.x=s.x;it.y=s.y;it.yaw=s.yaw;this.snapMark=s.mark;}
+else{it.yaw=d.orig[0].yaw;if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);}
+}
+this.evalGhosts(d.ids.map(id=>app.itemById(id)),this.movingIds);
+app.requestDraw();return;
+}
+if(d&&d.kind==='rotate'){
+if(!d.pushed){app.history.push('Rotate');d.pushed=true;this.movingIds=new Set([d.it.id]);}
+let yaw=Math.atan2(y-d.it.y,x-d.it.x)/DEG;
+if(!e.shiftKey)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
+d.it.yaw=normDeg(yaw);
+this.evalGhosts([d.it],this.movingIds);
+app.requestDraw();app.emit('selection');return;
+}
+if(d&&d.kind==='marquee'){this.marquee[2]=x;this.marquee[3]=y;app.requestDraw();return;}
+if(d&&d.kind==='erase'){this.eraseAt(x,y);return;}
+if(this.draft){
+const pt=app.settings.snapGrid&&this.draft.shape!=='brush'?this.gridSnap(x,y):[x,y];
+if(this.draft.shape==='brush'){if(d)this.draft.pts.push([x,y]);}
+else this.draft.pts[this.draft.pts.length-1]=pt;
+app.requestDraw();return;
+}
+if(app.mapLayers.blockers&&app.hexData&&app.renderer.cam.scale*100>1.6){
+let hb=null;
+app.hexData.blockerIndex.query([x,y,x,y],b=>{if(pointInPoly(x,y,b.poly)){hb=b;return true;}});
+if(hb!==app.hoverBlocker){app.hoverBlocker=hb;app.requestDraw();}
+}else app.hoverBlocker=null;
+}
+up(e,x,y){
+const app=this.app,d=this.drag;
+this.drag=null;
+if(!d)return;
+if(d.kind==='spline'){this.splineEnd=null;if(this.ghost)this.placeGhost();return;}
+if(d.kind==='move'&&d.moved){this.movingIds=null;this.snapMark=null;app.changed();}
+if(d.kind==='rotate'&&d.pushed){this.movingIds=null;app.changed();}
+if(d.kind==='marquee'){
+const[x0,y0,x1,y1]=this.marquee,bb=[Math.min(x0,x1),Math.min(y0,y1),Math.max(x0,x1),Math.max(y0,y1)];
+this.marquee=null;
+if(bb[2]-bb[0]>1||bb[3]-bb[1]>1){
+const ids=app.visibleItems().filter(it=>!app.layerLocked(it.layer)).filter(it=>{
+const b=it.type==='structure'?aabb(app.renderer.itemPoly(it)):aabb(it.pts);
+return b[0]>=bb[0]&&b[2]<=bb[2]&&b[1]>=bb[1]&&b[3]<=bb[3];
+}).map(i=>i.id);
+app.setSelection(d.add?[...app.selection,...ids]:ids);
+}
+app.requestDraw();
+}
+if(d.kind==='draw'&&this.draft&&this.draft.shape!=='polygon')this.finishDraft();
+}
+dblclick(){if(this.draft&&this.draft.shape==='polygon'){this.draft.pts.pop();this.finishDraft();}}
+finishDraft(){
+const app=this.app,dr=this.draft;
+this.draft=null;
+if(!dr)return;
+if(dr.shape==='polygon'){if(dr.pts.length>2&&same(dr.pts[dr.pts.length-1],dr.pts[dr.pts.length-2]))dr.pts.pop();if(dr.pts.length<3)return app.requestDraw();}
+else if(dr.pts.length<2||Math.hypot(dr.pts[1][0]-dr.pts[0][0],dr.pts[1][1]-dr.pts[0][1])*app.renderer.cam.scale<3&&dr.shape!=='brush')return app.requestDraw();
+if(dr.shape==='brush')dr.pts=simplify(dr.pts,2/app.renderer.cam.scale);
+app.addItems([dr],'Draw '+dr.shape);
+}
+duplicateForDrag(d){
+const app=this.app,newIds=[];
+d.orig.forEach(o=>{const c=Object.assign(JSON.parse(JSON.stringify(o)),{id:newId()});app.project.items.push(c);newIds.push(c.id);});
+d.ids=newIds;app.setSelection(newIds);
+}
+eraseAt(x,y){
+const app=this.app,hit=this.hitItem(x,y);
+if(!hit)return;
+if(!this.drag||!this.drag.pushed){app.history.push('Erase');if(this.drag)this.drag.pushed=true;}
+app.project.items=app.project.items.filter(i=>i!==hit);
+app.selection.delete(hit.id);
+app.changed();
+}
+rotateBy(deg){
+const app=this.app;
+if(this.ghost){this.ghost.yaw=normDeg(this.ghost.yaw+deg);this.updateGhost(this.ghost.x,this.ghost.y);app.requestDraw();return;}
+const items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
+if(!items.length)return;
+app.history.push('Rotate');
+if(items.length===1&&items[0].type==='structure')items[0].yaw=normDeg(items[0].yaw+deg);
+else{
+const pts=items.flatMap(i=>i.type==='structure'?[[i.x,i.y]]:i.pts),bb=aabb(pts),cx=(bb[0]+bb[2])/2,cy=(bb[1]+bb[3])/2;
+for(const i of items){
+if(i.type==='structure'){const[dx,dy]=rot(i.x-cx,i.y-cy,deg);i.x=cx+dx;i.y=cy+dy;i.yaw=normDeg(i.yaw+deg);}
+else i.pts=i.pts.map(([px,py])=>{const[dx,dy]=rot(px-cx,py-cy,deg);return[cx+dx,cy+dy];});
+}
+}
+app.changed();
+}
+nudge(dx,dy){
+const app=this.app,items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
+if(!items.length)return;
+app.history.push('Nudge');
+for(const i of items){if(i.type==='structure'){i.x+=dx;i.y+=dy;}else i.pts=i.pts.map(p=>[p[0]+dx,p[1]+dy]);}
+app.changed();
+}
+drawOverlay(g,px,R){
+const app=this.app;
+if(this.movingIds)for(const id of this.movingIds){
+const it=app.itemById(id);
+if(!it)continue;
+if(it.type==='structure')R.drawStructure(it,px,{status:it._status&&it._status.status,ghost:true,selected:true});
+else R.drawShape(it,px,true);
+}
+if(this.ghost)for(const it of this.ghost.items){
+if(it.type==='structure')R.drawStructure(it,px,{status:it._status&&it._status.status,ghost:true});
+else R.drawShape(it,px,false);
+}
+if(this.splineEnd){
+g.beginPath();g.arc(this.splineEnd[0],this.splineEnd[1],6*px,0,2*Math.PI);
+g.strokeStyle='#7fd3ff';g.lineWidth=2*px;g.stroke();
+}
+if(this.snapMark){
+g.beginPath();g.arc(this.snapMark[0],this.snapMark[1],6*px,0,2*Math.PI);
+g.strokeStyle='#7fd3ff';g.lineWidth=2*px;g.stroke();
+}
+if(this.draft)R.drawShape(this.draft,px,false,this.draft.shape==='polygon');
+if(this.marquee){
+const[x0,y0,x1,y1]=this.marquee;
+g.fillStyle='rgba(127,211,255,0.1)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+g.strokeStyle='#7fd3ff';g.lineWidth=px;g.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+}
+const h=!this.ghost&&!this.drag&&this.active==='select'?this.rotateHandle():null;
+if(h){
+g.beginPath();g.moveTo(h.it.x,h.it.y);g.lineTo(h.x,h.y);g.strokeStyle='rgba(255,255,255,0.5)';g.lineWidth=px;g.stroke();
+g.beginPath();g.arc(h.x,h.y,h.r,0,2*Math.PI);g.fillStyle='#ffd54a';g.fill();g.strokeStyle='#000';g.stroke();
+}
+const st=this.ghost?this.ghost.items.find(i=>i._status&&i._status.status!=='valid'):this.movingIds?
+[...this.movingIds].map(id=>app.itemById(id)).find(i=>i&&i._status&&i._status.status!=='valid'):null;
+const sg=this.drag&&this.drag.kind==='spline'&&this.drag.moved?this.splineGhost():null;
+if((st&&app.settings.validate)||sg){
+g.save();g.translate(this.cursor[0],this.cursor[1]);g.scale(px,px);
+let t=st&&app.settings.validate?st._status.reason+(st._status.detail?' ('+st._status.detail+')':''):'Valid placement';
+if(sg)t=fmtM(sg.it.len,1)+' ['+fmtM(sg.info.min,1)+' - '+fmtM(sg.info.max,1)+']  '+t;
+if(t.length>110)t=t.slice(0,107)+'...';
+g.font='12px system-ui';
+const w=g.measureText(t).width+12;
+g.fillStyle='rgba(10,10,12,0.88)';g.fillRect(16,14,w,22);
+g.fillStyle=STATUS_COLORS[st?st._status.status:'valid'];g.fillRect(16,14,3,22);
+g.fillStyle='#eee';g.textBaseline='middle';g.fillText(t,24,25);g.restore();
+}
+}
+}
+function same(a,b){return a&&b&&a[0]===b[0]&&a[1]===b[1];}
+function simplify(pts,tol){
+const out=[pts[0]];
+for(const p of pts){const l=out[out.length-1];if(Math.hypot(p[0]-l[0],p[1]-l[1])>=tol)out.push(p);}
+if(out.length===1&&pts.length>1)out.push(pts[pts.length-1]);
+return out;
+}
+export function hitShape(it,x,y,tol){
+const P=it.pts||[];
+if(!P.length)return false;
+if(it.shape==='text'){const s=(it.size||16)*tol/6;return x>=P[0][0]&&y>=P[0][1]&&x<=P[0][0]+(it.text||'').length*s*0.6&&y<=P[0][1]+s;}
+if(P.length<2)return false;
+if(it.shape==='rect'){const b=aabb(P);return x>=b[0]-tol&&x<=b[2]+tol&&y>=b[1]-tol&&y<=b[3]+tol;}
+if(it.shape==='circle'||it.shape==='ruler'){const r=Math.hypot(P[1][0]-P[0][0],P[1][1]-P[0][1]),d=Math.hypot(x-P[0][0],y-P[0][1]);return it.shape==='circle'?d<=r+tol:Math.abs(d-r)<tol||distPointSeg(x,y,P[0],P[1])<tol;}
+if(it.shape==='polygon'&&pointInPoly(x,y,P))return true;
+for(let i=0;i+1<P.length;i++)if(distPointSeg(x,y,P[i],P[i+1])<tol)return true;
+return it.shape==='polygon'&&distPointSeg(x,y,P[P.length-1],P[0])<tol;
+}
+export{placePoly};

@@ -14,6 +14,7 @@ export const TOOLS=[
 {id:'polygon',title:'Polygon (G) - click points, double-click / Enter to close',key:'g',icon:'⬠'},
 {id:'line',title:'Line (L)',key:'l',icon:'╱'},
 {id:'ruler',title:'Ruler / range circle (U)',key:'u',icon:'⌀'},
+{id:'binoculars',title:'Binoculars (B) - click and drag: distance and azimuth (0° = north, clockwise)',key:'b',icon:'🔭'},
 {id:'eraser',title:'Eraser (X)',key:'x',icon:'⌫'},
 ];
 const SNAP_PX=18,SNAP_MIN_CM=150,SNAP_MAX_TURN=95;
@@ -23,7 +24,7 @@ this.app=app;this.active='select';this.ghost=null;this.drag=null;this.draft=null
 this.snapMark=null;this.marquee=null;this.spaceDown=false;this.cursor=[0,0];
 }
 setTool(id){
-this.cancelGhost();this.draft=null;this.active=id;
+this.cancelGhost();this.draft=null;this.binoc=null;this.active=id;
 this.app.emit('tool');this.app.requestDraw();
 }
 startGhost(items,{keep=false,label='Place'}={}){
@@ -91,23 +92,39 @@ const{it,def}=sg;
 if(!d.moved&&Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<4)return;
 d.moved=true;
 let ex=x,ey=y;
-this.splineEnd=null;
+this.splineEnd=null;this.splineEndYaw=null;
 if(app.settings.snapSockets){
 const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale),front=(def._sockets||[]).filter(s=>s.p[0]>1);
 let best=null;
 app.plannedIndex.query([x-R,y-R,x+R,y+R],o=>{
 for(const so of itemSockets(o.def,o.t)){
 const[wx,wy]=rot(so.p[0],so.p[1],o.t.yaw),sx=o.t.x+wx,sy=o.t.y+wy,dd=Math.hypot(sx-x,sy-y);
-if(dd<=R&&(!best||dd<best.d)&&front.some(f=>socketsMatch(f,so)))best={d:dd,x:sx,y:sy};
+const f=front.find(f=>socketsMatch(f,so));
+if(dd<=R&&(!best||dd<best.d)&&f)best={d:dd,x:sx,y:sy,yaw:normDeg(o.t.yaw+(so.yaw||0)+180-(f.yaw||0))};
 }
 });
-if(best){ex=best.x;ey=best.y;this.splineEnd=[ex,ey];}
+if(best){ex=best.x;ey=best.y;this.splineEnd=[ex,ey];this.splineEndYaw=best.yaw;}
 }
 if(!this.splineEnd&&app.settings.snapGrid)[ex,ey]=this.gridSnap(ex,ey);
+const si=sg.info;
+if(si.curved&&d.snapped){
+const yaw0=d.yaw0,c=Math.cos(yaw0*DEG),s=Math.sin(yaw0*DEG);
+const sx=d.x0+si.s0*c,sy=d.y0+si.s0*s,vx=(ex-sx)*c+(ey-sy)*s,vy=-(ex-sx)*s+(ey-sy)*c;
+let chord=Math.atan2(vy,vx)/DEG;
+if(!this.splineEnd)chord=Math.max(-89,Math.min(89,chord));
+if(e&&e.shiftKey&&!this.splineEnd)chord=Math.round(chord/(app.settings.rotateStep/2))*(app.settings.rotateStep/2);
+let bend=2*chord;
+if(this.splineEnd&&this.splineEndYaw!=null)bend=normDeg(this.splineEndYaw-yaw0);
+const len=Math.hypot(vx,vy);
+Object.assign(it,{x:d.x0,y:d.y0,yaw:yaw0,len:Math.max(10,Math.round(len)),bend:Math.round(bend*10)/10,chord:Math.round(chord*10)/10});
+}else{
 let yaw=Math.atan2(ey-d.y0,ex-d.x0)/DEG;
 if(e&&e.shiftKey&&!this.splineEnd)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
 const len=this.splineEnd?Math.hypot(ex-d.x0,ey-d.y0):Math.hypot(ex-d.x0,ey-d.y0)*Math.cos((yaw-Math.atan2(ey-d.y0,ex-d.x0)/DEG)*DEG);
-Object.assign(it,{x:d.x0,y:d.y0,yaw:normDeg(yaw),len:Math.max(10,Math.round(len))});
+const o0=si.s0||0,x0=d.x0-o0*Math.cos(yaw*DEG),y0=d.y0-o0*Math.sin(yaw*DEG);
+Object.assign(it,{x:x0,y:y0,yaw:normDeg(yaw),len:Math.max(10,Math.round(len))});
+if(si.curved){delete it.bend;delete it.chord;}
+}
 this.ghost.yaw=0;
 this.evalGhosts([it],null);
 }
@@ -115,7 +132,8 @@ gridSnap(x,y){const s=this.app.settings.gridSize*100;return[Math.round(x/s)*s,Ma
 socketSnap(it,ignore){
 const app=this.app,def=app.catalog.get(it.code);
 if(!def||!def._sockets||!def._sockets.length)return null;
-const own=isDrawnSpline(def)&&!(it.len>0)?itemSockets(def,it).filter(s=>Math.abs(s.p[0])<1):itemSockets(def,it);
+const s0=isDrawnSpline(def)?splineInfo(def).s0||0:0;
+const own=isDrawnSpline(def)&&!(it.len>0)?itemSockets(def,it).filter(s=>Math.abs(s.p[0]-s0)<1):itemSockets(def,it);
 if(!own.length)return null;
 const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale);
 const reach=Math.max(def._bb[2]-def._bb[0],def._bb[3]-def._bb[1])+R;
@@ -170,7 +188,7 @@ if(e.button!==0)return;
 if(this.ghost){
 let sg=this.splineGhost();
 if(sg){this.cursor=[x,y];this.updateGhost(x,y);sg=this.splineGhost();}
-if(sg){this.drag={kind:'spline',x0:sg.it.x,y0:sg.it.y,moved:false};return;}
+if(sg){this.drag={kind:'spline',x0:sg.it.x,y0:sg.it.y,yaw0:sg.it.yaw,snapped:!!this.snapMark,moved:false};return;}
 this.cursor=[x,y];this.updateGhost(x,y);
 this.placeGhost();return;
 }
@@ -191,6 +209,7 @@ this.marquee=[x,y,x,y];this.drag={kind:'marquee',add:e.shiftKey};
 return;
 }
 if(tool==='eraser'){this.drag={kind:'erase',pushed:false};this.eraseAt(x,y);return;}
+if(tool==='binoculars'){this.binoc={a:[x,y],b:[x,y]};this.drag={kind:'binoc'};app.requestDraw();return;}
 if(tool==='text'){
 const text=prompt('Text:');
 if(text)app.addItems([{type:'shape',shape:'text',pts:[[x,y]],text,color:app.settings.drawColor,size:16}],'Add text');
@@ -250,6 +269,7 @@ app.requestDraw();app.emit('selection');return;
 }
 if(d&&d.kind==='marquee'){this.marquee[2]=x;this.marquee[3]=y;app.requestDraw();return;}
 if(d&&d.kind==='erase'){this.eraseAt(x,y);return;}
+if(d&&d.kind==='binoc'&&this.binoc){this.binoc.b=[x,y];app.requestDraw();return;}
 if(this.draft){
 const pt=app.settings.snapGrid&&this.draft.shape!=='brush'?this.gridSnap(x,y):[x,y];
 if(this.draft.shape==='brush'){if(d)this.draft.pts.push([x,y]);}
@@ -394,6 +414,22 @@ g.beginPath();g.arc(this.snapMark[0],this.snapMark[1],6*px,0,2*Math.PI);
 g.strokeStyle='#7fd3ff';g.lineWidth=2*px;g.stroke();
 }
 if(this.draft)R.drawShape(this.draft,px,false,this.draft.shape==='polygon');
+if(this.binoc){
+const{a,b}=this.binoc,m=binocText(this.binoc);
+g.save();
+g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);
+g.strokeStyle='rgba(0,0,0,0.6)';g.lineWidth=4*px;g.stroke();
+g.strokeStyle='#ffd54a';g.lineWidth=2*px;g.stroke();
+for(const[p,r]of[[a,5],[b,4]]){g.beginPath();g.arc(p[0],p[1],r*px,0,2*Math.PI);g.fillStyle='#ffd54a';g.fill();g.strokeStyle='#000';g.lineWidth=px;g.stroke();}
+g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(a[0],a[1]-28*px);g.setLineDash([3*px,3*px]);g.strokeStyle='rgba(255,213,74,0.7)';g.lineWidth=px;g.stroke();g.setLineDash([]);
+if(m){
+g.translate(b[0],b[1]);g.scale(px,px);g.font='bold 13px system-ui';
+const w=g.measureText(m).width+14;
+g.fillStyle='rgba(10,10,12,0.9)';g.fillRect(12,-30,w,22);g.fillStyle='#ffd54a';g.fillRect(12,-30,3,22);
+g.fillStyle='#fff';g.textBaseline='middle';g.fillText(m,20,-19);
+}
+g.restore();
+}
 if(this.marquee){
 const[x0,y0,x1,y1]=this.marquee;
 g.fillStyle='rgba(127,211,255,0.1)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
@@ -410,7 +446,7 @@ const sg=this.drag&&this.drag.kind==='spline'&&this.drag.moved?this.splineGhost(
 if((st&&app.settings.validate)||sg){
 g.save();g.translate(this.cursor[0],this.cursor[1]);g.scale(px,px);
 let t=st&&app.settings.validate?st._status.reason+(st._status.detail?' ('+st._status.detail+')':''):'Valid placement';
-if(sg)t=fmtM(sg.it.len,1)+' ['+fmtM(sg.info.min,1)+' - '+fmtM(sg.info.max,1)+']  '+t;
+if(sg)t=fmtM(sg.it.len,1)+' ['+fmtM(sg.info.min,1)+' - '+fmtM(sg.info.max,1)+']'+(sg.it.bend?'  bend '+Math.round(sg.it.bend)+'°':'')+'  '+t;
 if(t.length>110)t=t.slice(0,107)+'...';
 g.font='12px system-ui';
 const w=g.measureText(t).width+12;
@@ -419,6 +455,14 @@ g.fillStyle=STATUS_COLORS[st?st._status.status:'valid'];g.fillRect(16,14,3,22);
 g.fillStyle='#eee';g.textBaseline='middle';g.fillText(t,24,25);g.restore();
 }
 }
+}
+export function binocReading(B){
+const dx=B.b[0]-B.a[0],dy=B.b[1]-B.a[1],d=Math.hypot(dx,dy);
+return{d,az:d?(Math.atan2(dx,-dy)/DEG+360)%360:0};
+}
+export function binocText(B){
+const{d,az}=binocReading(B);
+return d<1?null:fmtM(d,1)+' · '+(Math.round(az)%360)+'°';
 }
 function same(a,b){return a&&b&&a[0]===b[0]&&a[1]===b[1];}
 function simplify(pts,tol){

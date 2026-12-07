@@ -272,6 +272,8 @@ num('yaw°',it.yaw.toFixed(1),v=>it.yaw=v,1)));
 const si=def&&isDrawnSpline(def)?splineInfo(def):null;
 if(si)insp.append(el('div.row3',num('length m',(itemLen(def,it)/100).toFixed(2),v=>it.len=Math.max(0.1,v)*100,0.1),
 el('div.muted','game: '+fmtM(si.min,1)+' - '+fmtM(si.max,1))));
+if(si&&si.curved)insp.append(el('div.row3',num('bend°',(+it.bend||0).toFixed(1),v=>{it.bend=Math.max(-179,Math.min(179,v));delete it.chord;},5),
+el('div.muted','drag the end from a trench socket to bend it; the inner side must stay >= '+fmtM(si.min,1))));
 if(T){const z=T.height(it.x,it.y);if(isFinite(z))insp.append(el('div.muted','ground at centre '+(z/100).toFixed(2)+' m'));}
 if(def){
 if(def.cost&&Object.keys(def.cost).length)insp.append(costTable([it]));
@@ -449,7 +451,7 @@ if(map[k]){e.preventDefault();A[map[k]].run();}
 return;
 }
 if(/^[0-9]$/.test(e.key)&&!e.altKey){app.project.activeLayer=(+e.key||10);renderLayers();renderStats();return;}
-if(k==='escape'){if(app.tools.ghost)app.tools.cancelGhost();else if(app.tools.draft){app.tools.draft=null;app.requestDraw();}else app.setSelection([]);modal.hidden=true;return;}
+if(k==='escape'){if(app.tools.ghost)app.tools.cancelGhost();else if(app.tools.draft){app.tools.draft=null;app.requestDraw();}else if(app.tools.binoc){app.tools.binoc=null;app.requestDraw();}else app.setSelection([]);modal.hidden=true;return;}
 if(k==='enter'&&app.tools.draft){app.tools.dblclick();return;}
 if(k==='delete'||k==='backspace'){e.preventDefault();A.delete.run();return;}
 if(k==='m'&&!e.altKey){A.tgView3d.run();return;}

@@ -4,6 +4,7 @@ import{GameModels}from'./gamemodels.js';
 import{footprintOf,isDrawnSpline,nearBorderEdge,GAME}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
 import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
+import{binocText}from'./tools.js';
 import{DEG,clamp,fmtM}from'./util.js';
 import{loadBushes}from'./data.js';
 const OBJ_CHUNK=25600;
@@ -451,7 +452,7 @@ return gm?gm.peek(this.app.catalog.get(it.code),it)+(gm.sharp?'s':''):'own';
 }
 structGeometry(def,it){
 const spline=def&&isDrawnSpline(def)&&it.len>0;
-const key=(def?def.code:it.code)+(spline?'@'+Math.round(it.len):'');
+const key=(def?def.code:it.code)+(spline?'@'+Math.round(it.len)+(it.bend?'/'+it.bend+'/'+(it.chord??''):''):'');
 let e=this.modelCache.get(key);
 if(!e){
 const geo=buildModelGeometry(THREE,modelOf(def,it,this.app.borrowedModels),def,this.app.catalog);
@@ -507,7 +508,7 @@ for(const it of app.visibleItems()){
 let st=null;
 if(it.type==='structure')st=validate?(moving&&moving.has(it.id)?it._status&&it._status.status:(app.statuses.get(it.id)||{}).status):null;
 const sel=app.selection.has(it.id);
-const key=it.type==='structure'?[it.code,it.x,it.y,it.yaw,it.len||'',st,sel,this.ex,this.gmState(it)].join('|'):JSON.stringify([it.pts,it.color,it.shape,sel,it.text,this.ex]);
+const key=it.type==='structure'?[it.code,it.x,it.y,it.yaw,it.len||'',it.bend||'',it.chord??'',st,sel,this.ex,this.gmState(it)].join('|'):JSON.stringify([it.pts,it.color,it.shape,sel,it.text,this.ex]);
 seen.add(it.id);
 const cur=this.planned.get(it.id);
 if(cur&&cur.key===key)continue;
@@ -527,6 +528,7 @@ const o=it.type==='structure'?this.makeStructure(it,validate&&it._status?it._sta
 if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}
 }
 if(app.tools.draft){const o=this.makeShape(app.tools.draft,false);if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}}
+if(app.tools.binoc){const o=this.makeShape({type:'shape',shape:'line',pts:[app.tools.binoc.a,app.tools.binoc.b],color:'#ffd54a',width:3},false);if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}}
 this.syncMarks();
 this.syncRanges();
 }
@@ -718,13 +720,23 @@ const st=tools.ghost?tools.ghost.items.find(i=>i._status&&i._status.status!=='va
 const sg=tools.drag&&tools.drag.kind==='spline'&&tools.drag.moved?tools.splineGhost():null;
 if(this.mouse&&((st&&app.settings.validate)||sg)){
 let t=st&&app.settings.validate?st._status.reason+(st._status.detail?' ('+st._status.detail+')':''):'Valid placement';
-if(sg)t=fmtM(sg.it.len,1)+' ['+fmtM(sg.info.min,1)+' - '+fmtM(sg.info.max,1)+']  '+t;
+if(sg)t=fmtM(sg.it.len,1)+' ['+fmtM(sg.info.min,1)+' - '+fmtM(sg.info.max,1)+']'+(sg.it.bend?'  bend '+Math.round(sg.it.bend)+'°':'')+'  '+t;
 if(t.length>110)t=t.slice(0,107)+'...';
 g.font='12px system-ui';g.textAlign='left';
 const w=g.measureText(t).width+12,x=this.mouse[0]+16,y=this.mouse[1]+14;
 g.fillStyle='rgba(10,10,12,0.88)';g.fillRect(x,y,w,22);
 g.fillStyle=STATUS_COLORS[st?st._status.status:'valid'];g.fillRect(x,y,3,22);
 g.fillStyle='#eee';g.fillText(t,x+8,y+11);
+}
+const bt=tools.binoc&&binocText(tools.binoc);
+if(bt){
+const b=tools.binoc.b,z=T.height(b[0],b[1]),s=this.project(b[0],b[1],(isFinite(z)?z:0)+20);
+if(s){
+g.font='bold 13px system-ui';g.textAlign='left';
+const w=g.measureText(bt).width+14,x=s[0]+12,y=s[1]-30;
+g.fillStyle='rgba(10,10,12,0.9)';g.fillRect(x,y,w,22);g.fillStyle='#ffd54a';g.fillRect(x,y,3,22);
+g.fillStyle='#fff';g.textBaseline='middle';g.fillText(bt,x+8,y+11);g.textBaseline='alphabetic';
+}
 }
 const ft=this.frameTimes,fps=ft.length>5?(ft.length-1)*1000/(ft[ft.length-1]-ft[0]):0,info=this.renderer.info.render;
 g.textAlign='left';g.font='11px system-ui';g.fillStyle='rgba(0,0,0,0.45)';g.fillRect(8,8,300,18);

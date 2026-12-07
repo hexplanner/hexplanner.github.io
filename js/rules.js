@@ -1,6 +1,6 @@
 import{placePoly,aabb,polysOverlap,samplePoly,isConvex,pointInPoly,centroid,distPointSeg,inset,circlePoly}from'./geom.js';
 import{fmtM,DEG}from'./util.js';
-export const RULES_VERSION=2;
+export const RULES_VERSION=4;
 export const STATUS={VALID:'valid',WARNING:'warning',INVALID:'invalid'};
 export const GAME={
 OK_STATUSES:[0,2,9,13,61],
@@ -46,6 +46,8 @@ SPLINE_WATER_ABOVE_CM:140,
 STRUCT_DEFAULTS:{bIsBuiltOnLandscape:true,bIgnoreBuiltRoads:false,bCanOverlapSpawnPoint:true,bCanBeBuiltIndoors:false,
 ConnectorMinLength:0,ConnectorMaxLength:800,ConnectorMinWidth:130,LinearAttachmentTolerance:10,
 MaxBuildOverlapDepth:0,MinDistanceToSameStructure:0,MapBoundaryBuildRule:0},
+NATIVE_DEFAULTS:{FortConnector:{bIsConnector:true,bIsManualConnector:true,ConnectorMinLength:200,ConnectorMinWidth:180,
+bConnectorCanSnapUnderRoads:true}},
 SOCKET_DEFAULTS:{bDoLandscapeChecks:true,MaxHeightAboveLandscape:100,MaxDepthBelowLandscape:20},
 SOCKET_LANDSCAPE_NUDGE:50,
 CONNECTOR_DEFAULTS:{SurfaceSampleResolution:100,SurfaceSampleExtension:0,BuildFootprintShapeType:'Capsule',
@@ -124,6 +126,8 @@ const p=(def&&def.placement)||{};
 if(p[name]!==undefined&&p[name]!==null)return p[name];
 const sp=def&&def.spline&&def.spline.props;
 if(sp&&sp[name]!==undefined&&sp[name]!==null)return sp[name];
+const nat=def&&GAME.NATIVE_DEFAULTS[def.native];
+if(nat&&nat[name]!==undefined)return nat[name];
 return GAME.STRUCT_DEFAULTS[name];
 }
 const flag=(def,name)=>!!prop(def,name);
@@ -145,28 +149,65 @@ if(sp&&((sp.connectors||[]).length||(sp.props||{}).ConnectorMaxLength!=null)){
 const seg=(def.collision||[]).find(c=>c.role==='splineFootprint'&&c.a&&c.b);
 const min=num(prop(def,'ConnectorMinLength'),0),max=num(prop(def,'ConnectorMaxLength'),800);
 const connectors=(sp.connectors||[]).map(c=>({name:c.name,props:Object.assign({},GAME.CONNECTOR_DEFAULTS,c.props||{})}));
-const auto=def.native==='FortConnector'||(flag(def,'bIsConnector')&&!flag(def,'bIsManualConnector'));
-let s0=0,L=seg?Math.hypot(seg.b[0]-seg.a[0],seg.b[1]-seg.a[1]):0;
-if(auto){
+const curved=def.native==='FortConnector';
+const auto=!curved&&flag(def,'bIsConnector')&&!flag(def,'bIsManualConnector');
+let s0=0,L=seg?Math.hypot(seg.b[0]-seg.a[0],seg.b[1]-seg.a[1]):0,side=0;
+if(auto||curved){
 const xs=(def.sockets||[]).filter(s=>s.p&&(s.tags||[]).length).map(s=>s.p[0]);
 if(xs.length>=2){s0=Math.min(...xs);L=Math.max(...xs)-s0;}
+else if(curved&&seg){s0=Math.min(seg.a[0],seg.b[0]);L=Math.abs(seg.b[0]-seg.a[0]);}
 }
+if(curved)side=Math.max(0,...(def.collision||[]).filter(c=>c.role==='splineFootprint'&&c.a&&c.b&&Math.abs(c.a[1]-c.b[1])<1).map(c=>Math.abs(c.a[1])));
 if(!(L>1))L=Math.max(0,...(def.sockets||[]).map(s=>(s.p?s.p[0]:0)));
 if(!(L>1))L=Math.max(min,300);
 const defLen=auto?L:Math.min(Math.max(L,min),max);
-info={refLen:L,defLen,s0,min,max,connectors,auto,fixed:auto,manual:!auto,radius:seg?seg.radius||0:0};
+info={refLen:L,defLen,s0,min,max,connectors,auto,fixed:auto,manual:!auto,curved,side,radius:seg?seg.radius||0:0};
 }
 def._splineInfo=info;
 return info;
 }
 export const itemLen=(def,t)=>{const si=splineInfo(def);return si?(!si.fixed&&t&&t.len>0?t.len:si.defLen):0;};
 export const isDrawnSpline=def=>{const si=splineInfo(def);return!!si&&!si.fixed;};
+export const itemBend=(def,t)=>{const si=splineInfo(def);return si&&si.curved&&t&&t.bend?+t.bend:0;};
+export const itemChord=(def,t)=>{const b=itemBend(def,t);return t&&t.chord!=null&&isFinite(t.chord)?+t.chord:b/2;};
+export function connectorPath(def,t){
+const si=splineInfo(def);
+if(!si||!si.curved)return null;
+const L=itemLen(def,t),b=itemBend(def,t)*DEG,ch=itemChord(def,t)*DEG,s0=si.s0;
+const E=[s0+L*Math.cos(ch),L*Math.sin(ch)],k=L;
+const P=u=>{
+const u2=u*u,u3=u2*u,h00=2*u3-3*u2+1,h10=u3-2*u2+u,h01=-2*u3+3*u2,h11=u3-u2;
+return[h00*s0+h10*k+h01*E[0]+h11*k*Math.cos(b),h10*0+h01*E[1]+h11*k*Math.sin(b)];
+};
+const H=u=>{
+const u2=u*u,d00=6*u2-6*u,d10=3*u2-4*u+1,d01=-6*u2+6*u,d11=3*u2-2*u;
+const dx=d00*s0+d10*k+d01*E[0]+d11*k*Math.cos(b),dy=d01*E[1]+d11*k*Math.sin(b);
+return Math.atan2(dy,dx);
+};
+const map=([x,y])=>{
+if(x<=s0)return[x,y];
+if(x>=s0+si.refLen){const dx=x-s0-si.refLen;return[E[0]+dx*Math.cos(b)-y*Math.sin(b),E[1]+dx*Math.sin(b)+y*Math.cos(b)];}
+const u=(x-s0)/si.refLen,[px,py]=P(u),h=H(u);
+return[px-y*Math.sin(h),py+y*Math.cos(h)];
+};
+return{L,bend:b/DEG,chord:ch/DEG,start:[s0,0],end:E,point:P,heading:H,map,
+pose:(p,yaw)=>{const q=map(p);const h=p[0]<=s0?0:p[0]>=s0+si.refLen?b:H((p[0]-s0)/si.refLen);return{p:q,yaw:(yaw||0)+h/DEG};}};
+}
 export function footprintOf(def,t){
 let fp;
 if(def&&Array.isArray(def.footprint)&&def.footprint.length>=3)fp=def.footprint;
 else if(def&&def.topdownBounds){const[a,b,c,d]=def.topdownBounds;fp=[[a,b],[c,b],[c,d],[a,d]];}
 else{const h=DEFAULTS.DEFAULT_FOOTPRINT_CM/2;fp=[[-h,-h],[h,-h],[h,h],[-h,h]];}
 const si=splineInfo(def);
+const cp=connectorPath(def,t);
+if(cp){
+const out=[],step=si.refLen/12;
+for(let i=0;i<fp.length;i++){
+const a=fp[i],b=fp[(i+1)%fp.length],n=Math.max(1,Math.ceil(Math.abs(b[0]-a[0])/step));
+for(let j=0;j<n;j++)out.push(cp.map([a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n]));
+}
+return out;
+}
 const L=si&&!si.fixed?itemLen(def,t):0;
 if(si&&!si.fixed&&Math.abs(L-si.refLen)>0.5){
 const d=L-si.refLen,mid=si.refLen/2;
@@ -178,6 +219,8 @@ export function itemSockets(def,t){
 const S=(def&&def._sockets)||[];
 const si=splineInfo(def);
 if(!si||si.fixed)return S;
+const cp=connectorPath(def,t);
+if(cp)return S.map(s=>{const q=cp.pose(s.p,s.yaw);return Object.assign({},s,{p:[q.p[0],q.p[1],s.p[2]||0],yaw:q.yaw});});
 const L=itemLen(def,t);
 if(Math.abs(L-si.refLen)<0.5)return S;
 const k=L/si.refLen;
@@ -185,12 +228,13 @@ return S.map(s=>s.p[0]>1?Object.assign({},s,{p:[s.p[0]*k,s.p[1]]}):s);
 }
 function landSockets(def,t,all=false){
 const S=(def&&def._allSockets)||[];
-const si=splineInfo(def),k=si&&!si.fixed?itemLen(def,t)/si.refLen:1;
+const si=splineInfo(def),k=si&&!si.fixed?itemLen(def,t)/si.refLen:1,cp=connectorPath(def,t);
 const out=[];
 for(const s of S){
 const pr=Object.assign({},GAME.SOCKET_DEFAULTS,s.props||{});
 if(!all&&(!pr.bDoLandscapeChecks||pr.bDisabledInBuildGhost))continue;
 if(/PowerSocket|PipeInput|PipeOutput/i.test(s.name||''))continue;
+if(cp){const q=cp.pose(s.p,s.yaw);out.push({name:s.name,p:[q.p[0],q.p[1],s.p[2]||0],yaw:q.yaw,props:pr});continue;}
 out.push({name:s.name,p:[s.p[0]>1?s.p[0]*k:s.p[0],s.p[1],s.p[2]||0],yaw:s.yaw||0,props:pr});
 }
 return out;
@@ -236,6 +280,51 @@ if(ws>=h+o.WATER_GHOST_LIFT_CM&&ws>best.z&&ws<=zTop)best={z:ws,kind:'water',h};
 }
 return best;
 }
+function plannedCollision(p,ctx){
+if(p._col!==undefined)return p._col;
+const parts=(p.def.collision||[]).filter(c=>c.role==='mesh'&&c.enabled!==false&&!/NoCollision|Overlap/i.test(c.profile||'')&&
+((c.type==='convex'&&Array.isArray(c.pts)&&c.pts.length>=3)||(c.type==='box'&&c.e)));
+if(!parts.length)return(p._col=null);
+const hidden=new Set(),mine=itemSockets(p.def,p.t);
+if(mine.length&&ctx.planned){
+const R=DEFAULTS.SOCKET_JOIN_CM,bb=[p.bb[0]-R,p.bb[1]-R,p.bb[2]+R,p.bb[3]+R];
+const W=(so,t)=>{const[x,y]=rotXY(so.p[0],so.p[1],t.yaw);return[t.x+x,t.y+y];};
+ctx.planned.query(bb,q=>{
+if(q.id===p.id||!q.def)return;
+const theirs=itemSockets(q.def,q.t);
+for(const a of mine){
+const[ax,ay]=W(a,p.t);
+for(const b of theirs){
+const[bx,by]=W(b,q.t);
+if(Math.hypot(ax-bx,ay-by)>R)continue;
+for(const x of a.tags)for(const y of b.tags)if(x.tag&&((x.mask&y.cat)!==0n||(y.mask&x.cat)!==0n))hidden.add(x.tag);
+}
+}
+});
+}
+const h=ctx.height(p.t.x,p.t.y),base=isFinite(h)?h:0,out=[];
+for(const c of parts){
+if((c.tags||[]).some(t=>hidden.has(t)))continue;
+let pts,z0,z1;
+if(c.type==='convex'){pts=c.pts.map(q=>[q[0],q[1]]);z0=Math.min(...c.pts.map(q=>q[2]||0));z1=Math.max(...c.pts.map(q=>q[2]||0));}
+else{
+const[cx,cy,cz]=c.c||[0,0,0],[ex,ey,ez]=c.e,yaw=(c.r&&c.r[2])||0;
+pts=[[-ex,-ey],[ex,-ey],[ex,ey],[-ex,ey]].map(([x,y])=>{const[rx,ry]=rotXY(x,y,yaw);return[cx+rx,cy+ry];});
+z0=cz-ez;z1=cz+ez;
+}
+const poly=hull2(pts.map(([x,y])=>{const[rx,ry]=rotXY(x,y,p.t.yaw);return[p.t.x+rx,p.t.y+ry];}));
+if(poly.length<3)continue;
+out.push({poly,bb:aabb(poly),z0:base+z0,z1:base+z1});
+}
+return(p._col=out);
+}
+const hull2=pts=>{
+const P=[...pts].sort((a,b)=>a[0]-b[0]||a[1]-b[1]),cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+const lo=[],up=[];
+for(const q of P){while(lo.length>=2&&cr(lo[lo.length-2],lo[lo.length-1],q)<=0)lo.pop();lo.push(q);}
+for(const q of P.reverse()){while(up.length>=2&&cr(up[up.length-2],up[up.length-1],q)<=0)up.pop();up.push(q);}
+return lo.slice(0,-1).concat(up.slice(0,-1));
+};
 function plannedZ(p,ctx){
 const h=ctx.height(p.t.x,p.t.y),zr=(p.def&&p.def.zRange)||[0,(p.def&&p.def.height)||300];
 return isFinite(h)?[h+zr[0],h+zr[1]]:[-Infinity,Infinity];
@@ -283,14 +372,16 @@ const n=Math.max(1,Math.ceil((s1-s0)/o.SPLINE_PIECE_CM));
 for(let i=0;i<n;i++){
 const a=s0+(s1-s0)*i/n,b=s0+(s1-s0)*(i+1)/n,m=(a+b)/2;
 const z=g.splineZ(Math.max(0,Math.min(L,m)))+vo;
-add(si.s0+m,0,(b-a)/2,half,0,z-hh,z+hh,{spline:true,connector:c.name});
+if(g.cp){const[lx,ly]=g.alongLocal(m);add(lx,ly,(b-a)/2,half,g.headingAt(m)-t.yaw,z-hh,z+hh,{spline:true,connector:c.name});}
+else add(si.s0+m,0,(b-a)/2,half,0,z-hh,z+hh,{spline:true,connector:c.name});
 }
 }
 if(!shapes.length&&si.radius>0){
 const n=Math.max(1,Math.ceil((L+2*si.radius)/o.SPLINE_PIECE_CM));
 for(let i=0;i<n;i++){
 const a=-si.radius+(L+2*si.radius)*i/n,b=-si.radius+(L+2*si.radius)*(i+1)/n,z=g.splineZ(Math.max(0,Math.min(L,(a+b)/2)));
-add(si.s0+(a+b)/2,0,(b-a)/2,si.radius,0,z-100,z+100,{spline:true});
+if(g.cp){const m=(a+b)/2,[lx,ly]=g.alongLocal(m);add(lx,ly,(b-a)/2,si.radius,g.headingAt(m)-t.yaw,z-100,z+100,{spline:true});}
+else add(si.s0+(a+b)/2,0,(b-a)/2,si.radius,0,z-100,z+100,{spline:true});
 }
 }
 return shapes;
@@ -484,6 +575,15 @@ return;
 const L3=Math.hypot(g.len,g.zEnd-g.zStart);
 if(L3<si.min)return fail(27,fmtM(L3,2)+' < '+fmtM(si.min,2));
 if(L3>si.max)return fail(26,fmtM(L3,2)+' > '+fmtM(si.max,2));
+if(g.cp&&si.side>0){
+const cp=g.cp,b=cp.bend*DEG,dz=g.zEnd-g.zStart;
+for(const sd of[-1,1]){
+const ax=cp.start[0],ay=sd*si.side,bx=cp.end[0]-sd*si.side*Math.sin(b),by=cp.end[1]+sd*si.side*Math.cos(b);
+const w=Math.hypot(bx-ax,by-ay,dz);
+if(w<si.min+ctx.options.MIN_LENGTH_EPS_CM)
+return fail(27,'the '+(sd*cp.bend>0?'inner':'outer')+' side of the bend is '+fmtM(w,2)+' (min '+fmtM(si.min,2)+')');
+}
+}
 }},
 {id:'C27a',fn(g,ctx){
 if(!g.spline||!flag(g.def,'bLinearAttachment'))return;
@@ -642,11 +742,11 @@ function splineSamples(g,ctx,p){
 const L=g.len,step=Math.max(10,num(p.SurfaceSampleResolution,100)),ext=num(p.SurfaceSampleExtension,0);
 const half=num(p.SurfaceSampleRadiusOverride,0)||num(p.BuildFootprintWidth,0)/2||num(p.BuildFootprintCapsuleRadius,0)||
 num(prop(g.def,'ConnectorMinWidth'),130)/2;
-const c=Math.cos(g.t.yaw*DEG),s=Math.sin(g.t.yaw*DEG),out=[];
+const out=[];
 const n=Math.max(1,Math.ceil((L+2*ext)/step));
 for(let i=0;i<=n;i++){
 const d=-ext+(L+2*ext)*i/n,z=g.splineZ(Math.max(0,Math.min(L,d)));
-const[cx,cy]=g.along(d),edges=[];
+const[cx,cy]=g.along(d),edges=[],hd=g.headingAt(d)*DEG,c=Math.cos(hd),s=Math.sin(hd);
 for(const side of[-1,1]){
 const x=cx-s*half*side,y=cy+c*half*side,h=ctx.height(x,y);
 if(!isFinite(h))continue;
@@ -752,6 +852,14 @@ if(ctx.planned)ctx.planned.query(s.bb,p=>{
 if(p.id===ctx.selfId||(ctx.ignoreIds&&ctx.ignoreIds.has(p.id))||!p.def)return;
 if(!selfFoundation&&linked.has(p.id))return;
 if(flag(def,'bIsBuiltOnFoundation')&&isFoundation(p.def))return;
+const col=plannedCollision(p,ctx);
+if(col){
+for(const c of col){
+if(!(c.z1>s.z0+tol&&c.z0<zs1))continue;
+if(polysOverlap(s.poly,c.poly,tol,s.convex,true).hit){hitP=p;return true;}
+}
+return;
+}
 const[pz0,pz1]=plannedZ(p,ctx);
 if(!(pz1>s.z0+tol&&pz0<zs1))return;
 if(!polysOverlap(s.poly,p.poly,tol,s.convex,p.convex).hit)return;
@@ -936,7 +1044,7 @@ const def=structure||{};
 ctx=Object.assign({height:()=>NaN,slope:()=>NaN,waterSurface:()=>-Infinity,roadValue:null,inHex:()=>true},ctx);
 if(!ctx.waterSurface)ctx.waterSurface=()=>-Infinity;
 ctx.options=Object.assign({},GAME,DEFAULTS,ctx.options||{});
-const t={x:transform.x,y:transform.y,yaw:transform.yaw||0,len:transform.len};
+const t={x:transform.x,y:transform.y,yaw:transform.yaw||0,len:transform.len,bend:transform.bend,chord:transform.chord};
 const spline=splineInfo(def),len=itemLen(def,t);
 if(spline)t.len=len;
 const poly=placePoly(footprintOf(def,t),t),bb=aabb(poly);
@@ -952,7 +1060,18 @@ const d=100,hx0=ctx.height(t.x-d,t.y),hx1=ctx.height(t.x+d,t.y),hy0=ctx.height(t
 if([hx0,hx1,hy0,hy1].every(isFinite)){gx=(hx1-hx0)/(2*d);gy=(hy1-hy0)/(2*d);}
 }
 g.tilt=[gx,gy];
+g.cp=connectorPath(def,t);
+if(g.cp){
+const cp=g.cp,ends=d=>d<0?[cp.start,0,d]:d>len?[cp.end,cp.bend*DEG,d-len]:null;
+g.alongLocal=d=>{const e=ends(d);if(e)return[e[0][0]+e[2]*Math.cos(e[1]),e[0][1]+e[2]*Math.sin(e[1])];return cp.point(len>0?d/len:0);};
+g.headingAt=d=>t.yaw+(d<0?0:d>len?cp.bend:cp.heading(len>0?d/len:0)/DEG);
+g.along=d=>g.toWorld(...g.alongLocal(d));
+g.alongD=(lx,ly)=>{const c2=Math.cos(cp.chord*DEG),s2=Math.sin(cp.chord*DEG);return Math.max(0,Math.min(len,(lx-cp.start[0])*c2+(ly-cp.start[1])*s2));};
+}else{
 g.along=d=>g.toWorld((spline?spline.s0:0)+d,0);
+g.headingAt=()=>t.yaw;
+g.alongD=lx=>Math.max(0,Math.min(len,lx-(spline?spline.s0:0)));
+}
 if(spline){
 const[sx,sy]=g.along(0),[ex,ey]=g.along(len),ss=spline.s0?surfaceAt(sx,sy,g,ctx):g.surf,se=surfaceAt(ex,ey,g,ctx);
 const off=num(prop(def,'BuildGhostOffsetZ'),0);
@@ -961,7 +1080,7 @@ g.splineZ=d=>g.zStart+(g.zEnd-g.zStart)*(len>0?d/len:0);
 }else{g.zStart=g.zEnd=g.Pz;g.splineZ=()=>g.Pz;}
 const sockW=list=>list.map(so=>{
 const[wx,wy]=g.toWorld(so.p[0],so.p[1]);
-const base=spline?g.splineZ(Math.max(0,Math.min(len,so.p[0]-spline.s0))):g.Pz+gx*(wx-t.x)+gy*(wy-t.y);
+const base=spline?g.splineZ(g.alongD(so.p[0],so.p[1])):g.Pz+gx*(wx-t.x)+gy*(wy-t.y);
 const a=(so.yaw||0)*Math.PI/180,N=GAME.SOCKET_LANDSCAPE_NUDGE;
 const[nx,ny]=g.toWorld(so.p[0]+N*Math.cos(a),so.p[1]+N*Math.sin(a));
 const nbase=spline?base:g.Pz+gx*(nx-t.x)+gy*(ny-t.y);

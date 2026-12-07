@@ -97,7 +97,7 @@ for(const so of s.sockets||[]){
 if(!so||!Array.isArray(so.p))continue;
 if(so.type==='TemplateComponent'||/FoundationSocket$/i.test(so.name||''))continue;
 const tags=(so.tags||[]).filter(t=>t&&t.SocketTypeMask!=null)
-.map(t=>({mask:BigInt(Math.round(t.SocketTypeMask)),cat:BigInt(Math.round(t.SocketTypeCategory||0))}));
+.map(t=>({mask:BigInt(Math.round(t.SocketTypeMask)),cat:BigInt(Math.round(t.SocketTypeCategory||0)),tag:t.Tag&&t.Tag!=='None'?t.Tag:null}));
 if(tagged&&!tags.length)continue;
 let p=[so.p[0],so.p[1]];
 if(Math.hypot(p[0],p[1])<1)p=edgePoint(s._fp,so.yaw||0)||p;

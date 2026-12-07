@@ -148,14 +148,11 @@ if(!socketsMatch(s,so))continue;
 const yaw=normDeg(o.t.yaw+(so.yaw||0)+180-(s.yaw||0));
 const turn=Math.abs(normDeg(yaw-it.yaw));
 if(turn>SNAP_MAX_TURN)continue;
-const[mx,my]=rot(s.p[0],s.p[1],it.yaw);
-const d=Math.hypot(it.x+mx-wsx,it.y+my-wsy);
+const[nx,ny]=rot(s.p[0],s.p[1],yaw),cx=wsx-nx,cy=wsy-ny;
+const d=Math.hypot(it.x-cx,it.y-cy);
 if(d>R)continue;
 const score=d+turn*2;
-if(!best||score<best.score){
-const[nx,ny]=rot(s.p[0],s.p[1],yaw);
-best={score,x:wsx-nx,y:wsy-ny,yaw,mark:[wsx,wsy]};
-}
+if(!best||score<best.score)best={score,x:cx,y:cy,yaw,mark:[wsx,wsy]};
 }
 }
 });
@@ -179,6 +176,40 @@ const def=app.catalog.get(it.code),px=1/app.renderer.cam.scale;
 const r=(def?Math.max(def._bb[2],def._bb[3],-def._bb[0],-def._bb[1]):100)+28*px;
 const[dx,dy]=rot(r,0,it.yaw);
 return{it,x:it.x+dx,y:it.y+dy,r:7*px};
+}
+startDragMove(d){
+if(d.moved)return;
+d.moved=true;this.app.history.push(d.alt?'Duplicate':'Move');if(d.alt)this.duplicateForDrag(d);this.movingIds=new Set(d.ids);
+}
+dragMove(d,x,y,check=true){
+const app=this.app;
+this.startDragMove(d);
+d.cx=x;d.cy=y;
+let dx=x-d.x0,dy=y-d.y0;
+const single=d.orig.length===1&&d.orig[0].type==='structure';
+if(app.settings.snapGrid&&!single){
+const o=d.orig.find(i=>i.type==='structure')||d.orig[0],ax=o.type==='structure'?o.x:o.pts[0][0],ay=o.type==='structure'?o.y:o.pts[0][1];
+const[sx,sy]=this.gridSnap(ax+dx,ay+dy);dx=sx-ax;dy=sy-ay;
+}
+this.snapMark=null;
+d.ids.forEach((id,k)=>{
+const it=app.itemById(id),o=d.orig[k];
+if(it.type==='structure'){it.x=o.x+dx;it.y=o.y+dy;it.yaw=o.yaw;}
+else it.pts=o.pts.map(p=>[p[0]+dx,p[1]+dy]);
+});
+if(single){
+const it=app.itemById(d.ids[0]);
+const s=app.settings.snapSockets?this.socketSnap(it,this.movingIds):null;
+if(s){it.x=s.x;it.y=s.y;it.yaw=s.yaw;this.snapMark=s.mark;}
+else{it.yaw=d.orig[0].yaw;if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);}
+}
+if(check)this.evalGhosts(d.ids.map(id=>app.itemById(id)),this.movingIds);
+app.requestDraw();app.emit('selection');
+}
+turnDrag(d,deg,check=true){
+if(d.orig.length===1&&d.orig[0].type==='structure')d.orig[0].yaw=normDeg(d.orig[0].yaw+deg);
+else this.rotateItems(d.orig,deg,true);
+this.dragMove(d,d.cx??d.x0,d.cy??d.y0,check);
 }
 down(e,x,y){
 const app=this.app;
@@ -236,28 +267,8 @@ app.requestDraw();app.emit('view');return;
 if(d&&d.kind==='spline'&&this.ghost){this.dragSpline(d,x,y,e);app.requestDraw();return;}
 if(this.ghost){this.updateGhost(x,y);app.requestDraw();return;}
 if(d&&d.kind==='move'){
-let dx=x-d.x0,dy=y-d.y0;
-if(!d.moved&&Math.hypot(dx,dy)*app.renderer.cam.scale<3)return;
-if(!d.moved){d.moved=true;app.history.push(d.alt?'Duplicate':'Move');if(d.alt)this.duplicateForDrag(d);this.movingIds=new Set(d.ids);}
-const single=d.orig.length===1&&d.orig[0].type==='structure';
-if(app.settings.snapGrid&&!single){
-const o=d.orig.find(i=>i.type==='structure')||d.orig[0],ax=o.type==='structure'?o.x:o.pts[0][0],ay=o.type==='structure'?o.y:o.pts[0][1];
-const[sx,sy]=this.gridSnap(ax+dx,ay+dy);dx=sx-ax;dy=sy-ay;
-}
-this.snapMark=null;
-d.ids.forEach((id,k)=>{
-const it=app.itemById(id),o=d.orig[k];
-if(it.type==='structure'){it.x=o.x+dx;it.y=o.y+dy;}
-else it.pts=o.pts.map(p=>[p[0]+dx,p[1]+dy]);
-});
-if(single){
-const it=app.itemById(d.ids[0]);
-const s=app.settings.snapSockets?this.socketSnap(it,this.movingIds):null;
-if(s){it.x=s.x;it.y=s.y;it.yaw=s.yaw;this.snapMark=s.mark;}
-else{it.yaw=d.orig[0].yaw;if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);}
-}
-this.evalGhosts(d.ids.map(id=>app.itemById(id)),this.movingIds);
-app.requestDraw();return;
+if(!d.moved&&Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<3)return;
+this.dragMove(d,x,y);return;
 }
 if(d&&d.kind==='rotate'){
 if(!d.pushed){app.history.push('Rotate');d.pushed=true;this.movingIds=new Set([d.it.id]);}
@@ -329,6 +340,23 @@ app.changed();
 holdRotate(dir,slow){
 const app=this.app,H=this.hold;
 if(H){H.dir=dir;H.slow=slow;return;}
+const drag=this.drag&&this.drag.kind==='move'?this.drag:null;
+if(drag){
+this.startDragMove(drag);
+const h=this.hold={dir,slow,t:performance.now(),lastEval:0,drag};
+const step=now=>{
+if(this.hold!==h)return;
+if(this.drag!==drag){this.hold=null;return;}
+const dt=Math.max(0,Math.min(0.1,(now-h.t)/1000));h.t=Math.max(h.t,now);
+const deg=h.dir*(app.settings.rotateSpeed||90)*(h.slow?0.25:1)*dt;
+const check=now-h.lastEval>120;
+if(check)h.lastEval=now;
+if(deg)this.turnDrag(drag,deg,check);
+requestAnimationFrame(step);
+};
+requestAnimationFrame(step);
+return;
+}
 const ghost=!!this.ghost,items=ghost?[]:[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
 if(!ghost&&!items.length)return;
 if(!ghost){app.history.push('Rotate');this.movingIds=new Set(items.map(i=>i.id));}
@@ -348,6 +376,7 @@ endHoldRotate(){
 const h=this.hold;
 if(!h)return;
 this.hold=null;
+if(h.drag){if(this.drag===h.drag)this.dragMove(h.drag,h.drag.cx??h.drag.x0,h.drag.cy??h.drag.y0);return;}
 if(h.ghost){if(this.ghost){this.updateGhost(this.ghost.x,this.ghost.y);this.app.requestDraw();}}
 else{this.movingIds=null;this.app.changed();}
 }
@@ -380,6 +409,7 @@ else i.pts=i.pts.map(([px,py])=>{const[dx,dy]=rot(px-cx,py-cy,deg);return[cx+dx,
 rotateBy(deg){
 const app=this.app;
 if(this.ghost){this.ghost.yaw=normDeg(this.ghost.yaw+deg);this.updateGhost(this.ghost.x,this.ghost.y);app.requestDraw();return;}
+if(this.drag&&this.drag.kind==='move'){this.startDragMove(this.drag);this.turnDrag(this.drag,deg);return;}
 const items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
 if(!items.length)return;
 app.history.push('Rotate');

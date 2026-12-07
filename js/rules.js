@@ -1,6 +1,6 @@
 import{placePoly,aabb,polysOverlap,samplePoly,isConvex,pointInPoly,centroid,distPointSeg,inset,circlePoly}from'./geom.js';
 import{fmtM,DEG}from'./util.js';
-export const RULES_VERSION=4;
+export const RULES_VERSION=5;
 export const STATUS={VALID:'valid',WARNING:'warning',INVALID:'invalid'};
 export const GAME={
 OK_STATUSES:[0,2,9,13,61],
@@ -644,9 +644,6 @@ if(bad)return fail(onF?42:41,bad+' of '+pts.length+' footprint points not on '+(
 {id:'C31',fn:checkFoundation},
 {id:'C32',fn:checkPipe},
 {id:'C32a',fn:checkPowerLine},
-{id:'tech',fn(g){
-if(g.def.techId)return live(103,'needs the tech "'+g.def.techId+'"');
-}},
 {id:'footprint',fn(g){
 if(!(Array.isArray(g.def.footprint)&&g.def.footprint.length>=3)&&!g.def.topdownBounds)return warn(101);
 }},

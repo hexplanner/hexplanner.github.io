@@ -5,6 +5,7 @@ import{footprintOf,isDrawnSpline,nearBorderEdge,GAME}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
 import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
 import{binocText}from'./tools.js';
+import{LAYER_RANGES}from'./catalog.js';
 import{DEG,clamp,fmtM}from'./util.js';
 import{loadBushes}from'./data.js';
 const OBJ_CHUNK=25600;
@@ -528,7 +529,11 @@ const o=it.type==='structure'?this.makeStructure(it,validate&&it._status?it._sta
 if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}
 }
 if(app.tools.draft){const o=this.makeShape(app.tools.draft,false);if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}}
-if(app.tools.binoc){const o=this.makeShape({type:'shape',shape:'line',pts:[app.tools.binoc.a,app.tools.binoc.b],color:'#ffd54a',width:3},false);if(o){this.groups.ghost.add(o);this.ghostMeshes.push(o);}}
+if(app.tools.binoc){
+const{a,b}=app.tools.binoc,pa=this.v3(a[0],a[1],this.surfaceZ(a[0],a[1])+180),pb=this.v3(b[0],b[1],this.surfaceZ(b[0],b[1])+25);
+const o=new THREE.Line(new THREE.BufferGeometry().setFromPoints([pa,pb]),new THREE.LineBasicMaterial({color:'#ffd54a',depthTest:false,transparent:true}));
+o.renderOrder=6;o.userData.ownMat=true;this.groups.ghost.add(o);this.ghostMeshes.push(o);
+}
 this.syncMarks();
 this.syncRanges();
 }
@@ -607,7 +612,7 @@ if(guns&&hd.features)for(const f of hd.features.facilities||[]){const mg=MAP_GUN
 }
 syncRanges(){
 const app=this.app,S=app.settings,all=S.showAllRanges,guns=app.mapLayers.gunRanges||all,G=app.tools.ghost,rings=[];
-const add=(it,onlyAA)=>{const def=app.catalog.get(it.code);for(const[k,r]of(def&&def._ranges)||[])if(!onlyAA||k==='AA range')rings.push([it.x,it.y,r,k]);};
+const add=(it,onlyAA)=>{const def=app.catalog.get(it.code);for(const[k,r]of(def&&def._ranges)||[])if(!onlyAA||LAYER_RANGES.has(k))rings.push([it.x,it.y,r,k]);};
 for(const it of app.visibleItems())if(it.type==='structure'){
 if(all||app.selection.has(it.id))add(it,false);
 else if(guns)add(it,true);

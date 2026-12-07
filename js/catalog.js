@@ -19,7 +19,16 @@ Defense:'#7a6a52',Utility:'#5f7a8a',Foundation:'#8a8a80',Production:'#8a6a4a',Po
 Shippables:'#6a5f8a',Vehicle:'#4f6f4f',Item:'#806060',World:'#a04050',Bunker:'#7f6e55',Facility:'#8a6a4a',Mining:'#7a6040',
 Liquids:'#3f6f8f',Other:'#6a6a6a',
 };
-const RANGE_SKIP=/SourceRadius|MinRadius|MaxRadius|Capsule|Sample|Footprint|MinUpgradeTargetDistance|MaxTargetDistance|ViewableDistance/i;
+const RANGE_SKIP=/MaxReachability|SourceRadius|MinRadius|MaxRadius|Capsule|Sample|Footprint|MinUpgradeTargetDistance|MaxTargetDistance|ViewableDistance/i;
+const ROCKET_RANGE_CM=650000;
+const STRATEGIC={
+LRArtillery:[['Storm Cannon range','LongRangeArtillery.MaxDistance'],['Storm Cannon minimum','LongRangeArtillery.MinDistance']],
+IntelCenter:[['Intel range','IntelCenter.MaxDistance'],['Intel minimum','IntelCenter.MinDistance']],
+WeatherStation:[['Weather range','WeatherStation.MaxDistance']],
+RocketSite:[['Rocket range',ROCKET_RANGE_CM]],
+};
+const STRATEGIC_PART={FortLRArtilleryPart:'LRArtillery',FortIntelCenterPart:'IntelCenter',FortWeatherStationPart:'WeatherStation'};
+export const LAYER_RANGES=new Set(['AA range','Storm Cannon range','Storm Cannon minimum','Intel range','Intel minimum','Weather range','Rocket range']);
 const AA_RANGE={EmplacedAAC:['EmplacedAACGunner.MaxDistance',5],EmplacedAAW:['EmplacedAAWGunner.MaxDistance',5]};
 export class Catalog{
 constructor(json){
@@ -41,6 +50,13 @@ s._allSockets=buildSockets(s);
 s._ranges=Object.entries(s.ranges||{}).filter(([k,v])=>v>0&&!RANGE_SKIP.test(k)).map(([k,v])=>[k.split('.').pop(),v]);
 const aa=AA_RANGE[s.code];
 if(aa&&s.ranges&&s.ranges[aa[0]]>0)s._ranges.unshift(['AA range',s.ranges[aa[0]]*aa[1]]);
+}
+for(const s of this.list){
+const src=STRATEGIC[s.code]?s:this.byCode.get(STRATEGIC_PART[s.code]),spec=src&&STRATEGIC[src.code];
+if(!spec)continue;
+const named=spec.map(([k,v])=>[k,typeof v==='number'?v:(src.ranges||{})[v]]).filter(([,v])=>v>0);
+const used=new Set(spec.map(([,v])=>typeof v==='string'?v.split('.').pop():null));
+s._ranges=[...named,...s._ranges.filter(([k])=>!used.has(k))];
 }
 }
 get(code){return this.byCode.get(code);}

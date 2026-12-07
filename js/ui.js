@@ -216,7 +216,7 @@ const items=statsMode==='selection'?app.selectedItems():statsMode==='layer'?app.
 statsBox.textContent='';statsBox.append(costTable(items));
 }
 const ML=[...(STATIC?[]:[['map',"Game map image"]]),['terrain','Terrain colour'],['hillshade','Hillshade'],['contours','Contour lines'],['blockers','Map objects (blockers)'],
-['features','Bases, roads, fields, water'],['rdz','Rapid decay zone (150 m from the border)'],['gunRanges',"AA and coastal gun ranges (planned AA guns + the map's AI guns)"],['labels','Place names']];
+['features','Bases, roads, fields, water'],['rdz','Rapid decay zone (150 m from the border)'],['gunRanges',"Gun and strategic ranges (planned AA guns, Storm Cannons, Intel Centers, Weather Stations, Rocket Sites + the map's AI guns)"],['labels','Place names']];
 function renderMapLayers(){
 mapBox.textContent='';
 const files=app.hexData?app.hexData.files:new Set();

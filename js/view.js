@@ -1,5 +1,6 @@
 import{placePoly,hexPolygon,HEX_HALF_W,HEX_HALF_H}from'./geom.js';
 import{DEG,clamp}from'./util.js';
+import{LAYER_RANGES}from'./catalog.js';
 import{footprintOf,isDrawnSpline,splineInfo,nearBorderEdge,GAME}from'./rules.js';
 export const STATUS_COLORS={valid:'#43c46b',warning:'#ffb020',invalid:'#ff4d4d'};
 const BLOCKER_VECTOR_MIN_PX_PER_M=1.6;
@@ -208,7 +209,7 @@ if(guns||all){
 if(hd&&hd.features)for(const f of hd.features.facilities||[]){const mg=MAP_GUNS[f.kind];if(mg)this.rangeCircle(f.p[0],f.p[1],mg[0],mg[1],px);}
 for(const it of app.visibleItems())if(it.type==='structure'&&!all&&!app.selection.has(it.id)){
 const def=app.catalog.get(it.code);
-for(const[k,r]of(def&&def._ranges)||[])if(k==='AA range')this.rangeCircle(it.x,it.y,r,k,px);
+for(const[k,r]of(def&&def._ranges)||[])if(LAYER_RANGES.has(k))this.rangeCircle(it.x,it.y,r,k,px);
 }
 }
 if(!all&&!app.selection.size&&!app.tools.ghost)return;
@@ -329,6 +330,7 @@ return`rgba(40,38,36,${0.8*a})`;
 export const COASTAL_GUN_RANGE=20000;
 export const MAP_GUNS={coastal_gun:[COASTAL_GUN_RANGE,'Coastal gun'],anti_air_gun:[22500,'AI AA gun']};
 export function rangeColor(k){
-return{'AA range':'#ff9a3d','AI AA gun':'#ffc24d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
+return{'AA range':'#ff9a3d','Storm Cannon range':'#ff5a3d','Storm Cannon minimum':'#ffa98f','Intel range':'#5fd0ff','Intel minimum':'#a8e6ff',
+'Weather range':'#8fe3c0','Rocket range':'#ff3df0','AI AA gun':'#ffc24d','Coastal gun':'#ff4d6d',weapon:'#ff6b6b',MaximumRange:'#ff6b6b',minimum:'#ff9b6b',vision:'#7fd3ff',DetectionRadius:'#7fd3ff',build:'#c9b27c',
 maintenance:'#9be37a',power:'#ffd54a',trigger:'#ff6bd5',ExplosionRadius:'#ff9b6b'}[k]||'#b0b0ff';
 }

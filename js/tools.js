@@ -240,7 +240,7 @@ this.marquee=[x,y,x,y];this.drag={kind:'marquee',add:e.shiftKey};
 return;
 }
 if(tool==='eraser'){this.drag={kind:'erase',pushed:false};this.eraseAt(x,y);return;}
-if(tool==='binoculars'){this.binoc={a:[x,y],b:[x,y]};this.drag={kind:'binoc'};app.requestDraw();return;}
+if(tool==='binoculars'){const z=groundZ(app,x,y);this.binoc={a:[x,y],b:[x,y],za:z,zb:z};this.drag={kind:'binoc'};app.requestDraw();return;}
 if(tool==='text'){
 const text=prompt('Text:');
 if(text)app.addItems([{type:'shape',shape:'text',pts:[[x,y]],text,color:app.settings.drawColor,size:16}],'Add text');
@@ -280,7 +280,7 @@ app.requestDraw();app.emit('selection');return;
 }
 if(d&&d.kind==='marquee'){this.marquee[2]=x;this.marquee[3]=y;app.requestDraw();return;}
 if(d&&d.kind==='erase'){this.eraseAt(x,y);return;}
-if(d&&d.kind==='binoc'&&this.binoc){this.binoc.b=[x,y];app.requestDraw();return;}
+if(d&&d.kind==='binoc'&&this.binoc){this.binoc.b=[x,y];this.binoc.zb=groundZ(app,x,y);app.requestDraw();return;}
 if(this.draft){
 const pt=app.settings.snapGrid&&this.draft.shape!=='brush'?this.gridSnap(x,y):[x,y];
 if(this.draft.shape==='brush'){if(d)this.draft.pts.push([x,y]);}
@@ -486,13 +486,20 @@ g.fillStyle='#eee';g.textBaseline='middle';g.fillText(t,24,25);g.restore();
 }
 }
 }
+function groundZ(app,x,y){
+const T=app.hexData&&app.hexData.terrain,z=T&&T.hasHeight!==false&&T.height?T.height(x,y):NaN;
+return isFinite(z)?z:null;
+}
 export function binocReading(B){
 const dx=B.b[0]-B.a[0],dy=B.b[1]-B.a[1],d=Math.hypot(dx,dy);
-return{d,az:d?(Math.atan2(dx,-dy)/DEG+360)%360:0};
+const dz=B.za!=null&&B.zb!=null?B.zb-B.za:null;
+return{d,dz,az:d?(Math.atan2(dx,-dy)/DEG+360)%360:0};
 }
 export function binocText(B){
-const{d,az}=binocReading(B);
-return d<1?null:fmtM(d,1)+' · '+(Math.round(az)%360)+'°';
+const{d,az,dz}=binocReading(B);
+if(d<1)return null;
+const h=dz!=null&&Math.abs(dz)>=100?' · '+(dz>0?'▲':'▼')+fmtM(Math.abs(dz),0):'';
+return fmtM(d,1)+' · '+(Math.round(az)%360)+'°'+h;
 }
 function same(a,b){return a&&b&&a[0]===b[0]&&a[1]===b[1];}
 function simplify(pts,tol){

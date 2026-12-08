@@ -18,7 +18,7 @@ File:['new','pickHex','-','open','save','saveLocal','-','exportPng','exportPlanP
 Edit:['undo','redo','-','cut','copy','paste','duplicate','delete','-','rotL','rotR','rot90'],
 Selection:['selectAll','selectLayer','selectNone','selectInvalid','-','moveToLayer','zoomSel'],
 Blueprint:['bpSave','bpPanel','-','bpImport','bpExport'],
-View:['tgView3d','topDown','assetsGame','assetsOwn','-','fit','zoomIn','zoomOut','-','tgMap','tgTerrain','tgHillshade','tgContours','tgBlockers','tgFeatures','tgLabels','-',
+View:['tgLeftPanel','tgRightPanel','tgPanels','-','tgView3d','topDown','assetsGame','assetsOwn','-','fit','zoomIn','zoomOut','-','tgMap','tgTerrain','tgHillshade','tgContours','tgBlockers','tgFeatures','tgLabels','-',
 'tgGrid','tgRanges','tgValidate','tgTopdown'],
 Help:['controls','bugReport','about'],
 };
@@ -102,6 +102,18 @@ return t;
 }
 app.on('catalog',renderLib);
 const canvas=$('map');
+const setPanels=app.setPanels=(hideLeft,hideRight)=>{
+const B=document.body.classList;
+if(hideLeft!=null)B.toggle('hide-left',hideLeft);
+if(hideRight!=null)B.toggle('hide-right',hideRight);
+app.settings.hideLeft=B.contains('hide-left');app.settings.hideRight=B.contains('hide-right');app.saveSettings();
+edgeL.textContent=B.contains('hide-left')?'▶':'◀';edgeR.textContent=B.contains('hide-right')?'◀':'▶';
+app.requestDraw();
+}
+const edgeL=el('button.edge.left',{title:'Hide / show the structures panel ( [ )',onclick:()=>A.tgLeftPanel.run()},'◀');
+const edgeR=el('button.edge.right',{title:'Hide / show the properties panel ( ] )',onclick:()=>A.tgRightPanel.run()},'▶');
+canvas.parentNode.append(edgeL,edgeR);
+setPanels(!!app.settings.hideLeft,!!app.settings.hideRight);
 const world=e=>{const r=canvas.getBoundingClientRect();return app.renderer.cam.toWorld(e.clientX-r.left,e.clientY-r.top);};
 canvas.addEventListener('dragover',e=>{
 if(![...e.dataTransfer.types].includes('text/x-hexplanner'))return;
@@ -230,6 +242,18 @@ label+(k==='terrain'&&!files.has('terrain.png')&&!files.has('ground.png')&&files
 mapBox.append(el('label.rng','Contours every',el('select',{onchange:e=>{app.settings.contourInterval=+e.target.value;app.saveSettings();app.requestDraw();}},
 [1,2,5,10].map(v=>el('option',{value:v,selected:app.settings.contourInterval===v},v+' m')))));
 }
+function swapMenu(items){
+const first=app.catalog.get(items[0].code),opts=app.catalog.swapOptions(first);
+if(!opts.length)return null;
+const label=items.length>1?'Change all '+items.length+' bunker pieces to':'Change to';
+return el('label.rng.swap',label,el('select',{onchange:e=>{
+const code=e.target.value;
+if(!code)return;
+app.history.push('Change piece');
+for(const it of items){const d=app.catalog.get(it.code);if(d&&d._fortCell){it.code=code;delete it._poly;delete it._polyKey;delete it.len;}}
+app.changed();app.emit('selection');
+}},el('option',{value:''},'- pick a piece (tier '+(first.tier||'?')+') -'),opts.map(d=>el('option',{value:d.code},d.title||d.code))));
+}
 function renderInspector(){
 insp.textContent='';
 const sel=app.selectedItems();
@@ -244,6 +268,8 @@ if(sel.length>1){
 insp.append(el('div',el('b',sel.length+' items selected')));
 const bad=sel.filter(i=>(app.statuses.get(i.id)||{}).status==='invalid');
 if(bad.length)insp.append(el('div.reason.invalid',bad.length+' invalid'));
+const cells=sel.filter(i=>i.type==='structure'&&(app.catalog.get(i.code)||{})._fortCell);
+if(cells.length)insp.append(swapMenu(cells));
 return;
 }
 const it=sel[0];
@@ -275,6 +301,7 @@ el('div.muted','game: '+fmtM(si.min,1)+' - '+fmtM(si.max,1))));
 if(si&&si.curved)insp.append(el('div.row3',num('bend°',(+it.bend||0).toFixed(1),v=>{it.bend=Math.max(-179,Math.min(179,v));delete it.chord;},5),
 el('div.muted','drag the end from a trench socket to bend it; the inner side must stay >= '+fmtM(si.min,1))));
 if(T){const z=T.height(it.x,it.y);if(isFinite(z))insp.append(el('div.muted','ground at centre '+(z/100).toFixed(2)+' m'));}
+if(def&&def._fortCell){const m=swapMenu([it]);if(m)insp.append(m);}
 if(def){
 if(def.cost&&Object.keys(def.cost).length)insp.append(costTable([it]));
 const ranges=def._ranges||[];
@@ -369,14 +396,14 @@ if(items.length)b.append(el('h3',L.name),costTable(items));
 }
 function hubControls(b){
 const rows=[['Drag from library / click a tile','place a structure (Shift+click: keep placing)'],['Left click','select (Shift / Ctrl: add)'],['Drag','move (Alt+drag: duplicate)'],
-['Yellow handle','rotate freely (Shift: in steps)'],['Q / E (hold)','rotate smoothly (Shift: slower; Alt: one step)'],['Arrow keys','nudge 10 cm (Shift: 1 m)'],['Right click / Esc','cancel placing'],
+['Yellow handle','rotate freely (Shift: in steps)'],['Q / E (hold)','rotate smoothly (Shift: slower; Alt: one step)'],['Arrow keys','nudge 10 cm (Shift: 1 m)'],['Right click / Esc','cancel placing'],['Right drag on a piece','turn it, or the whole selection when it is selected (Shift: in steps)'],['Road / rail / pipe / wall ends','select it, then drag the yellow end (length, direction; rails, roads, pipes and trench connectors bend - Ctrl keeps it straight) or the blue start'],['Inspector "Change to"','swap selected bunker pieces for another piece of the same tier'],['[  ]  \\','hide / show the left, right or both side panels'],
 ['Mouse wheel','zoom'],['Space+drag / middle drag','pan'],['1 ... 0','active layer'],['Ctrl+Z / Ctrl+Y','undo / redo'],['Ctrl+C / X / V / D','copy / cut / paste / duplicate'],
 ['Delete','delete'],['Ctrl+A','select all'],['Ctrl+S','save project file'],['Ctrl+B','save selection as blueprint'],['F','fit the hex'],
 ...TOOLS.map(t=>[t.key.toUpperCase(),t.title.replace(/ \(.*/,'')])];
 b.append(el('table.keys',rows.map(([k,v])=>el('tr',el('td',el('kbd',k)),el('td',v)))));
-const rows3d=[['M','2D / 3D view'],['Right drag','orbit (turn / tilt) - a right click without dragging cancels placing'],['Middle drag / Space+drag','pan'],
+const rows3d=[['M','2D / 3D view'],['Right drag','orbit (turn / tilt) - on a piece: turn it / the selection; a right click without dragging cancels placing'],['Middle drag / Space+drag','pan'],
 ['W A S D','pan'],['Mouse wheel','zoom toward the cursor'],['F','focus the selection (nothing selected: the whole hex)'],['O','top-down view on / off'],
-['Left click / drag','the active tool, as in 2D (place, select, move, marquee, draw)'],['Q / E, Del, Ctrl+Z','rotate, delete, undo - as in 2D']];
+['Left click / drag','the active tool, as in 2D (place, select, move, draw); box select follows the screen'],['Q / E, Del, Ctrl+Z','rotate, delete, undo - as in 2D']];
 b.append(el('h3','3D view'),el('table.keys',rows3d.map(([k,v])=>el('tr',el('td',el('kbd',k)),el('td',v)))));
 }
 function hubSettings(b){
@@ -455,6 +482,9 @@ if(k==='escape'){if(app.tools.ghost)app.tools.cancelGhost();else if(app.tools.dr
 if(k==='enter'&&app.tools.draft){app.tools.dblclick();return;}
 if(k==='delete'||k==='backspace'){e.preventDefault();A.delete.run();return;}
 if(k==='m'&&!e.altKey){A.tgView3d.run();return;}
+if(e.key==='['&&!e.ctrlKey){A.tgLeftPanel.run();return;}
+if(e.key===']'&&!e.ctrlKey){A.tgRightPanel.run();return;}
+if(e.key==='\\'&&!e.ctrlKey){A.tgPanels.run();return;}
 if(app.is3D){
 if(k==='o'){A.topDown.run();return;}
 if(k==='w'||k==='a'||k==='s'||k==='d'){app.view3d.panKey(k);return;}
@@ -587,6 +617,9 @@ bpExport:{label:'Export blueprints...',run:()=>download('blueprints.hexplan.json
 fit:{label:'Fit the hex',key:'F',run:()=>{if(app.is3D)app.view3d.fitHex();else cam().fitHex();app.requestDraw();app.emit('view');}},
 zoomIn:{label:'Zoom in',run:()=>{if(app.is3D)app.view3d.cam.dist=Math.max(8,app.view3d.cam.dist/1.5);else cam().zoomAt(cam().w/2,cam().h/2,1.5);app.requestDraw();app.emit('view');}},
 zoomOut:{label:'Zoom out',run:()=>{if(app.is3D)app.view3d.cam.dist=Math.min(6000,app.view3d.cam.dist*1.5);else cam().zoomAt(cam().w/2,cam().h/2,1/1.5);app.requestDraw();app.emit('view');}},
+tgLeftPanel:{label:'Structures panel (left)',key:'[',checked:()=>!document.body.classList.contains('hide-left'),run:()=>app.setPanels(!document.body.classList.contains('hide-left'),null)},
+tgRightPanel:{label:'Properties panel (right)',key:']',checked:()=>!document.body.classList.contains('hide-right'),run:()=>app.setPanels(null,!document.body.classList.contains('hide-right'))},
+tgPanels:{label:'Hide / show both panels',key:'\\',run:()=>{const any=!document.body.classList.contains('hide-left')||!document.body.classList.contains('hide-right');app.setPanels(any,any);}},
 tgView3d:{label:'3D view',key:'M',checked:()=>app.viewMode==='3d',run:()=>app.setViewMode(app.viewMode==='3d'?'2d':'3d')},
 topDown:{label:'Top-down (3D)',key:'O',enabled:()=>app.is3D,run:()=>{if(app.is3D)app.view3d.topDown();}},
 assetsGame:{label:'Assets: Game',checked:()=>app.settings.assets!=='own',enabled:()=>!(app.info&&app.info.ownOnly),run:()=>{if(app.settings.assets==='own')app.setAssets('game');}},

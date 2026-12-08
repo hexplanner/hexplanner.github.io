@@ -1,6 +1,6 @@
 import{rot,pointInPoly,distPointSeg,aabb,placePoly}from'./geom.js';
 import{newId,normDeg,DEG}from'./util.js';
-import{evaluate,itemSockets,isDrawnSpline,splineInfo}from'./rules.js';
+import{evaluate,itemSockets,isDrawnSpline,splineInfo,connectorPath,itemLen}from'./rules.js';
 import{fmtM}from'./util.js';
 import{STATUS_COLORS}from'./view.js';
 import{socketsMatch}from'./catalog.js';
@@ -43,13 +43,15 @@ let ax=x,ay=y,yaw=G.yaw;
 if(app.settings.snapGrid&&!single)[ax,ay]=this.gridSnap(ax,ay);
 G.items=G.rel.map(r=>this.transformRel(r,ax,ay,yaw));
 this.snapMark=null;
+G.replace=null;
 if(single){
-const it=G.items[0];
-const s=app.settings.snapSockets?this.socketSnap(it,null):null;
-if(s){Object.assign(it,{x:s.x,y:s.y,yaw:s.yaw});this.snapMark=s.mark;}
+const it=G.items[0],rp=app.settings.snapSockets?this.replaceSnap(it):null;
+const s=!rp&&app.settings.snapSockets?this.socketSnap(it,null):null;
+if(rp){Object.assign(it,{x:rp.x,y:rp.y,yaw:rp.yaw});this.snapMark=[rp.x,rp.y];G.replace=rp.id;}
+else if(s){Object.assign(it,{x:s.x,y:s.y,yaw:s.yaw});this.snapMark=s.mark;}
 else if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);
 }
-this.evalGhosts(G.items,null);
+this.evalGhosts(G.items,G.replace?new Set([G.replace]):null);
 G.x=x;G.y=y;
 }
 transformRel(r,ax,ay,yaw){
@@ -68,7 +70,8 @@ it._status=app.settings.validate?evaluate(def,it,app.makeCtx({selfId:it.id,ignor
 placeGhost(){
 const G=this.ghost,app=this.app;
 if(!G||!G.items.length)return;
-app.history.push(G.label);
+app.history.push(G.replace?'Replace piece':G.label);
+if(G.replace){app.project.items=app.project.items.filter(i=>i.id!==G.replace);app.selection.delete(G.replace);}
 const ids=[];
 for(const it of G.items){
 const o=Object.assign({},it,{id:newId(),layer:app.project.activeLayer});
@@ -78,6 +81,18 @@ app.project.items.push(o);ids.push(o.id);
 app.changed();
 app.setSelection(ids);
 if(!G.keep)this.cancelGhost();else this.updateGhost(G.x,G.y);
+}
+replaceSnap(it){
+const app=this.app,def=app.catalog.get(it.code);
+if(!def||!def._fortCell)return null;
+const R=Math.min(200,Math.max(120,30/app.renderer.cam.scale));
+let best=null;
+app.plannedIndex.query([it.x-R,it.y-R,it.x+R,it.y+R],o=>{
+if(!o.def||!o.def._fortCell||app.layerLocked((app.itemById(o.id)||{}).layer))return;
+const d=Math.hypot(o.t.x-it.x,o.t.y-it.y);
+if(d<=R&&(!best||d<best.d))best={d,id:o.id,x:o.t.x,y:o.t.y,yaw:o.t.yaw};
+});
+return best;
 }
 splineGhost(){
 const G=this.ghost;
@@ -93,18 +108,8 @@ if(!d.moved&&Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<4)return;
 d.moved=true;
 let ex=x,ey=y;
 this.splineEnd=null;this.splineEndYaw=null;
-if(app.settings.snapSockets){
-const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale),front=(def._sockets||[]).filter(s=>s.p[0]>1);
-let best=null;
-app.plannedIndex.query([x-R,y-R,x+R,y+R],o=>{
-for(const so of itemSockets(o.def,o.t)){
-const[wx,wy]=rot(so.p[0],so.p[1],o.t.yaw),sx=o.t.x+wx,sy=o.t.y+wy,dd=Math.hypot(sx-x,sy-y);
-const f=front.find(f=>socketsMatch(f,so));
-if(dd<=R&&(!best||dd<best.d)&&f)best={d:dd,x:sx,y:sy,yaw:normDeg(o.t.yaw+(so.yaw||0)+180-(f.yaw||0))};
-}
-});
+const best=this.splineEndSnap(def,x,y,null);
 if(best){ex=best.x;ey=best.y;this.splineEnd=[ex,ey];this.splineEndYaw=best.yaw;}
-}
 if(!this.splineEnd&&app.settings.snapGrid)[ex,ey]=this.gridSnap(ex,ey);
 const si=sg.info;
 if(si.curved&&d.snapped){
@@ -127,6 +132,68 @@ if(si.curved){delete it.bend;delete it.chord;}
 }
 this.ghost.yaw=0;
 this.evalGhosts([it],null);
+}
+splineEndSnap(def,x,y,ignoreId){
+const app=this.app;
+if(!app.settings.snapSockets)return null;
+const R=Math.max(SNAP_MIN_CM,SNAP_PX/app.renderer.cam.scale),front=(def._sockets||[]).filter(s=>s.p[0]>1);
+let best=null;
+app.plannedIndex.query([x-R,y-R,x+R,y+R],o=>{
+if(o.id===ignoreId||!o.def)return;
+for(const so of itemSockets(o.def,o.t)){
+const[wx,wy]=rot(so.p[0],so.p[1],o.t.yaw),sx=o.t.x+wx,sy=o.t.y+wy,dd=Math.hypot(sx-x,sy-y);
+const f=front.find(f=>socketsMatch(f,so));
+if(dd<=R&&(!best||dd<best.d)&&f)best={d:dd,x:sx,y:sy,yaw:normDeg(o.t.yaw+(so.yaw||0)+180-(f.yaw||0))};
+}
+});
+return best;
+}
+splineHandles(){
+const app=this.app;
+if(this.ghost||this.active!=='select'||app.selection.size!==1)return null;
+const it=app.itemById([...app.selection][0]);
+if(!it||it.type!=='structure'||app.layerLocked(it.layer))return null;
+const def=app.catalog.get(it.code),si=def&&isDrawnSpline(def)?splineInfo(def):null;
+if(!si||si.fixed)return null;
+const s0=si.s0||0,cp=connectorPath(def,it),L=itemLen(def,it);
+const end=cp?cp.end:[s0+L,0];
+const W=([lx,ly])=>{const[dx,dy]=rot(lx,ly,it.yaw);return[it.x+dx,it.y+dy];};
+return{it,def,si,start:W([s0,0]),end:W(end),r:7/app.renderer.cam.scale};
+}
+splineHandleMove(d,x,y,e){
+const app=this.app,it=d.it,si=d.si,def=d.def;
+if(!d.moved){if(Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<3)return;d.moved=true;app.history.push('Edit '+(def.title||def.code));this.movingIds=new Set([it.id]);}
+let px=x,py=y,snapYaw=null;
+this.snapMark=null;
+const sn=this.splineEndSnap(def,x,y,it.id);
+if(sn){px=sn.x;py=sn.y;snapYaw=sn.yaw;this.snapMark=[px,py];}
+else if(app.settings.snapGrid)[px,py]=this.gridSnap(px,py);
+const s0=si.s0||0,clampLen=L=>Math.max(10,Math.round(L));
+if(d.which==='end'){
+const[sx,sy]=d.start,yaw0=d.o.yaw;
+if(si.curved&&!(e&&e.ctrlKey)){
+const c=Math.cos(yaw0*DEG),s=Math.sin(yaw0*DEG),vx=(px-sx)*c+(py-sy)*s,vy=-(px-sx)*s+(py-sy)*c;
+let chord=Math.atan2(vy,vx)/DEG;
+if(!sn)chord=Math.max(-89,Math.min(89,chord));
+if(e&&e.shiftKey&&!sn)chord=Math.round(chord/(app.settings.rotateStep/2))*(app.settings.rotateStep/2);
+const bend=sn?normDeg(snapYaw-yaw0):2*chord;
+Object.assign(it,{x:sx-s0*c,y:sy-s0*s,yaw:yaw0,len:clampLen(Math.hypot(vx,vy)),bend:Math.round(bend*10)/10,chord:Math.round(chord*10)/10});
+if(!it.bend){delete it.bend;delete it.chord;}
+}else{
+let yaw=Math.atan2(py-sy,px-sx)/DEG;
+if(e&&e.shiftKey&&!sn)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
+Object.assign(it,{x:sx-s0*Math.cos(yaw*DEG),y:sy-s0*Math.sin(yaw*DEG),yaw:normDeg(yaw),len:clampLen(Math.hypot(px-sx,py-sy))});
+delete it.bend;delete it.chord;
+}
+}else{
+const[ex,ey]=d.end,ch=si.curved&&d.o.bend?(d.o.chord!=null?+d.o.chord:d.o.bend/2):0;
+const yaw=normDeg(Math.atan2(ey-py,ex-px)/DEG-ch);
+Object.assign(it,{x:px-s0*Math.cos(yaw*DEG),y:py-s0*Math.sin(yaw*DEG),yaw,len:clampLen(Math.hypot(ex-px,ey-py))});
+}
+delete it._poly;delete it._polyKey;
+const now=performance.now();
+if(now-(d.lastEval||0)>100){d.lastEval=now;this.evalGhosts([it],this.movingIds);}
+app.requestDraw();app.emit('selection');
 }
 gridSnap(x,y){const s=this.app.settings.gridSize*100;return[Math.round(x/s)*s,Math.round(y/s)*s];}
 socketSnap(it,ignore){
@@ -167,11 +234,39 @@ else if(hitShape(it,x,y,6*px))return it;
 }
 return null;
 }
+startRightRotate(x,y){
+const app=this.app,hit=this.hitItem(x,y);
+if(!hit)return false;
+if(!app.selection.has(hit.id))app.setSelection([hit.id]);
+const items=[...app.selection].map(id=>app.itemById(id)).filter(i=>i&&!app.layerLocked(i.layer));
+if(!items.length)return false;
+const pts=items.flatMap(i=>i.type==='structure'?[[i.x,i.y]]:i.pts),bb=aabb(pts),cx=(bb[0]+bb[2])/2,cy=(bb[1]+bb[3])/2;
+this.drag={kind:'rrotate',items,orig:items.map(i=>JSON.parse(JSON.stringify(i))),cx,cy,x0:x,y0:y,a0:Math.hypot(x-cx,y-cy)*app.renderer.cam.scale>=6?Math.atan2(y-cy,x-cx)/DEG:null,moved:false,lastEval:0};
+return true;
+}
+rightRotateMove(d,x,y,e){
+const app=this.app;
+if(!d.moved){
+if(Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<4)return;
+d.moved=true;app.history.push('Rotate');this.movingIds=new Set(d.items.map(i=>i.id));
+}
+if(Math.hypot(x-d.cx,y-d.cy)*app.renderer.cam.scale<6)return;
+const a=Math.atan2(y-d.cy,x-d.cx)/DEG;
+if(d.a0==null){d.a0=a;return;}
+let deg=normDeg(a-d.a0);
+if(e&&e.shiftKey)deg=Math.round(deg/app.settings.rotateStep)*app.settings.rotateStep;
+d.items.forEach((it,k)=>{const o=d.orig[k];if(it.type==='structure'){it.x=o.x;it.y=o.y;it.yaw=o.yaw;}else it.pts=o.pts.map(p=>p.slice());delete it._polyKey;});
+this.rotateItems(d.items,deg);
+const now=performance.now();
+if(now-d.lastEval>120){d.lastEval=now;this.evalGhosts(d.items.filter(i=>i.type==='structure'),this.movingIds);}
+app.requestDraw();app.emit('selection');
+}
 rotateHandle(){
 const app=this.app;
 if(app.selection.size!==1)return null;
 const it=app.itemById([...app.selection][0]);
 if(!it||it.type!=='structure')return null;
+if(this.splineHandles())return null;
 const def=app.catalog.get(it.code),px=1/app.renderer.cam.scale;
 const r=(def?Math.max(def._bb[2],def._bb[3],-def._bb[0],-def._bb[1]):100)+28*px;
 const[dx,dy]=rot(r,0,it.yaw);
@@ -214,7 +309,11 @@ this.dragMove(d,d.cx??d.x0,d.cy??d.y0,check);
 down(e,x,y){
 const app=this.app;
 if(e.button===1||this.spaceDown||(this.active==='pan'&&e.button===0)){this.drag={kind:'pan',sx:e.clientX,sy:e.clientY};return;}
-if(e.button===2){if(this.ghost)this.cancelGhost();else if(this.draft){this.finishDraft();}return;}
+if(e.button===2){
+if(this.ghost)this.cancelGhost();else if(this.draft)this.finishDraft();
+else if(this.active==='select')this.startRightRotate(x,y);
+return;
+}
 if(e.button!==0)return;
 if(this.ghost){
 let sg=this.splineGhost();
@@ -225,6 +324,12 @@ this.placeGhost();return;
 }
 const tool=this.active;
 if(tool==='select'){
+const sh=this.splineHandles();
+const which=sh&&['end','start'].map(k=>[k,Math.hypot(x-sh[k][0],y-sh[k][1])]).filter(([,dd])=>dd<sh.r*1.8).sort((p,q)=>p[1]-q[1]).map(([k])=>k)[0];
+if(which){
+this.drag={kind:'splineHandle',which,it:sh.it,def:sh.def,si:sh.si,o:JSON.parse(JSON.stringify(sh.it)),start:sh.start,end:sh.end,x0:x,y0:y,moved:false};
+return;
+}
 const h=this.rotateHandle();
 if(h&&Math.hypot(x-h.x,y-h.y)<h.r*1.6){this.drag={kind:'rotate',it:h.it,yaw0:h.it.yaw,pushed:false};return;}
 const hit=this.hitItem(x,y);
@@ -278,6 +383,8 @@ d.it.yaw=normDeg(yaw);
 this.evalGhosts([d.it],this.movingIds);
 app.requestDraw();app.emit('selection');return;
 }
+if(d&&d.kind==='rrotate'){this.rightRotateMove(d,x,y,e);return;}
+if(d&&d.kind==='splineHandle'){this.splineHandleMove(d,x,y,e);return;}
 if(d&&d.kind==='marquee'){this.marquee[2]=x;this.marquee[3]=y;app.requestDraw();return;}
 if(d&&d.kind==='erase'){this.eraseAt(x,y);return;}
 if(d&&d.kind==='binoc'&&this.binoc){this.binoc.b=[x,y];this.binoc.zb=groundZ(app,x,y);app.requestDraw();return;}
@@ -300,14 +407,17 @@ if(!d)return;
 if(d.kind==='spline'){this.splineEnd=null;if(this.ghost)this.placeGhost();return;}
 if(d.kind==='move'&&d.moved){this.movingIds=null;this.snapMark=null;app.changed();}
 if(d.kind==='rotate'&&d.pushed){this.movingIds=null;app.changed();}
+if(d.kind==='rrotate'&&d.moved){this.movingIds=null;app.changed();}
+if(d.kind==='splineHandle'&&d.moved){this.movingIds=null;this.snapMark=null;app.changed();}
 if(d.kind==='marquee'){
 const[x0,y0,x1,y1]=this.marquee,bb=[Math.min(x0,x1),Math.min(y0,y1),Math.max(x0,x1),Math.max(y0,y1)];
 this.marquee=null;
-if(bb[2]-bb[0]>1||bb[3]-bb[1]>1){
-const ids=app.visibleItems().filter(it=>!app.layerLocked(it.layer)).filter(it=>{
+if(this.screenMarquee||bb[2]-bb[0]>1||bb[3]-bb[1]>1){
+const inside=this.screenMarquee||(it=>{
 const b=it.type==='structure'?aabb(app.renderer.itemPoly(it)):aabb(it.pts);
 return b[0]>=bb[0]&&b[2]<=bb[2]&&b[1]>=bb[1]&&b[3]<=bb[3];
-}).map(i=>i.id);
+});
+const ids=app.visibleItems().filter(it=>!app.layerLocked(it.layer)).filter(inside).map(i=>i.id);
 app.setSelection(d.add?[...app.selection,...ids]:ids);
 }
 app.requestDraw();
@@ -464,6 +574,10 @@ if(this.marquee){
 const[x0,y0,x1,y1]=this.marquee;
 g.fillStyle='rgba(127,211,255,0.1)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
 g.strokeStyle='#7fd3ff';g.lineWidth=px;g.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+}
+const sh=!this.ghost&&(!this.drag||this.drag.kind==='splineHandle')?this.splineHandles():null;
+if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
+g.beginPath();g.arc(p[0],p[1],6*px,0,2*Math.PI);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=px;g.stroke();
 }
 const h=!this.ghost&&!this.drag&&this.active==='select'?this.rotateHandle():null;
 if(h){

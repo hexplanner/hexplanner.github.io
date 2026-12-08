@@ -27,7 +27,7 @@ IntelCenter:[['Intel range','IntelCenter.MaxDistance'],['Intel minimum','IntelCe
 WeatherStation:[['Weather range','WeatherStation.MaxDistance']],
 RocketSite:[['Rocket range',ROCKET_RANGE_CM]],
 };
-const STRATEGIC_PART={FortLRArtilleryPart:'LRArtillery',FortIntelCenterPart:'IntelCenter',FortWeatherStationPart:'WeatherStation'};
+const STRATEGIC_PART={};
 export const LAYER_RANGES=new Set(['AA range','Storm Cannon range','Storm Cannon minimum','Intel range','Intel minimum','Weather range','Rocket range']);
 const AA_RANGE={EmplacedAAC:['EmplacedAACGunner.MaxDistance',5],EmplacedAAW:['EmplacedAAWGunner.MaxDistance',5]};
 export class Catalog{
@@ -47,6 +47,8 @@ s._lowerTier=Array.isArray(s.upgradesTo)&&s.upgradesTo.length>0;
 s._upgrade=!!s.upgradesFrom;
 s._sockets=connectSockets(s);
 s._allSockets=buildSockets(s);
+const sn=(s.sockets||[]).map(so=>String(so.name||'').split('/').pop());
+s._fortCell=['FrontFortSocket','BackFortSocket','LeftFortSocket','RightFortSocket'].every(n=>sn.includes(n));
 s._ranges=Object.entries(s.ranges||{}).filter(([k,v])=>v>0&&!RANGE_SKIP.test(k)).map(([k,v])=>[k.split('.').pop(),v]);
 const aa=AA_RANGE[s.code];
 if(aa&&s.ranges&&s.ranges[aa[0]]>0)s._ranges.unshift(['AA range',s.ranges[aa[0]]*aa[1]]);
@@ -60,6 +62,10 @@ s._ranges=[...named,...s._ranges.filter(([k])=>!used.has(k))];
 }
 }
 get(code){return this.byCode.get(code);}
+swapOptions(def){
+if(!def||!def._fortCell)return[];
+return this.list.filter(s=>s._fortCell&&s.tier===def.tier&&s.code!==def.code).sort((a,b)=>(a.title||a.code).localeCompare(b.title||b.code));
+}
 grouped(tab,{faction='all',tier3=true,previous=true,upgrades=true,search=''}={}){
 const q=search.trim().toLowerCase();
 const groups=new Map();

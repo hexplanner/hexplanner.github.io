@@ -669,6 +669,16 @@ this.lastMs=ms;
 this.frameTimes.push(performance.now());if(this.frameTimes.length>30)this.frameTimes.shift();
 if(pending)this.app.requestDraw();
 }
+inScreenRect(it,[x0,y0,x1,y1]){
+const ax=Math.min(x0,x1),bx=Math.max(x0,x1),ay=Math.min(y0,y1),by=Math.max(y0,y1);
+const P=it.type==='structure'?this.itemPoly(it):it.pts||[];
+if(!P.length)return false;
+for(const[x,y]of P){
+const s=this.project(x,y,this.surfaceZ(x,y));
+if(!s||s[0]<ax||s[0]>bx||s[1]<ay||s[1]>by)return false;
+}
+return true;
+}
 project(x,y,z){
 const v=this.v3(x,y,z).project(this.camera);
 if(v.z>1||v.z<-1)return null;
@@ -712,9 +722,15 @@ const s=this.project(it.x,it.y,zz),def=app.catalog.get(it.code);
 if(s){g.font='11px system-ui';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,0.7)';g.strokeText(def?def.title:it.code,s[0],s[1]);g.fillStyle='#fff';g.fillText(def?def.title:it.code,s[0],s[1]);}
 }
 const tools=app.tools;
-if(tools.marquee){
-const[x0,y0,x1,y1]=tools.marquee,P=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(p=>{const z=T.height(p[0],p[1]);return this.project(p[0],p[1],isFinite(z)?z:0);});
-if(P.every(Boolean)){g.beginPath();P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fillStyle='rgba(127,211,255,0.12)';g.fill();g.strokeStyle='#7fd3ff';g.lineWidth=1;g.stroke();}
+if(tools.marquee&&this.mq){
+const[x0,y0,x1,y1]=this.mq;
+g.fillStyle='rgba(127,211,255,0.12)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+g.strokeStyle='#7fd3ff';g.lineWidth=1;g.strokeRect(Math.min(x0,x1)+0.5,Math.min(y0,y1)+0.5,Math.abs(x1-x0),Math.abs(y1-y0));
+}
+const sh=!tools.ghost&&(!tools.drag||tools.drag.kind==='splineHandle')?tools.splineHandles():null;
+if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
+const s=this.project(p[0],p[1],this.surfaceZ(p[0],p[1])+30);
+if(s){g.beginPath();g.arc(s[0],s[1],7,0,7);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=1;g.stroke();}
 }
 for(const m of[tools.snapMark,tools.splineEnd])if(m){
 const z=T.height(m[0],m[1]),s=this.project(m[0],m[1],(isFinite(z)?z:0)+20);
@@ -813,13 +829,29 @@ c.addEventListener('pointerdown',e=>{
 c.setPointerCapture(e.pointerId);
 this.mouse=local(e);
 const t=app.tools;
-if(e.button===2){this.camDrag={kind:'orbit',sx:e.clientX,sy:e.clientY,moved:false};return;}
+if(e.button===2){
+if(!t.ghost&&!t.draft&&t.active==='select'){
+const p=pick(e,{structures:true});
+if(p&&p.item){this.withScale(p,()=>t.down(e,p.x,p.y));if(t.drag&&t.drag.kind==='rrotate'){this.dragZ=p.z;app.requestDraw();return;}}
+}
+this.camDrag={kind:'orbit',sx:e.clientX,sy:e.clientY,moved:false};return;
+}
 if(e.button===1||t.spaceDown||(t.active==='pan'&&e.button===0)){this.camDrag={kind:'pan',sx:e.clientX,sy:e.clientY};return;}
 if(e.button!==0)return;
+this.mq=null;
+const sh=t.splineHandles();
+if(sh)for(const k of['end','start']){
+const[hx,hy]=sh[k],hz=this.surfaceZ(hx,hy),s=this.project(hx,hy,hz+30);
+if(s&&Math.hypot(s[0]-this.mouse[0],s[1]-this.mouse[1])<11){const hp={x:hx,y:hy,z:hz};this.dragZ=null;this.withScale(hp,()=>t.down(e,hx,hy));app.requestDraw();return;}
+}
 const p=pick(e,{structures:!t.ghost&&(t.active==='select'||t.active==='eraser')});
-if(!p)return;
+if(!p){
+if(!t.ghost&&t.active==='select'&&!t.spaceDown){if(!e.shiftKey)app.setSelection([]);t.marquee=[0,0,0,0];t.drag={kind:'marquee',add:e.shiftKey};this.mq=[...this.mouse,...this.mouse];app.requestDraw();}
+return;
+}
 this.dragZ=p.z;
 this.withScale(p,()=>t.down(e,p.x,p.y));
+if(t.drag&&t.drag.kind==='marquee')this.mq=[...this.mouse,...this.mouse];
 app.requestDraw();
 });
 c.addEventListener('pointermove',e=>{
@@ -838,6 +870,7 @@ this.groundTarget();
 app.requestDraw();app.emit('view');
 return;
 }
+if(this.mq){this.mq[2]=this.mouse[0];this.mq[3]=this.mouse[1];app.requestDraw();return;}
 const p=pick(e);
 if(!p){app.requestDraw();return;}
 this.withScale(p,()=>app.tools.move(e,p.x,p.y));
@@ -847,9 +880,15 @@ app.requestDraw();
 c.addEventListener('pointerup',e=>{
 const cd=this.camDrag;
 this.camDrag=null;
-if(cd){if(cd.kind==='orbit'&&!cd.moved)app.tools.down({button:2,clientX:e.clientX,clientY:e.clientY},0,0);app.requestDraw();return;}
+if(cd){if(cd.kind==='orbit'&&!cd.moved&&(app.tools.ghost||app.tools.draft))app.tools.down({button:2,clientX:e.clientX,clientY:e.clientY},0,0);app.requestDraw();return;}
 const p=pick(e)||{x:0,y:0,z:0};
-this.withScale(p,()=>app.tools.up(e,p.x,p.y));
+const mq=this.mq;
+this.mq=null;
+if(mq&&app.tools.drag&&app.tools.drag.kind==='marquee'){
+const big=Math.abs(mq[2]-mq[0])>3||Math.abs(mq[3]-mq[1])>3;
+app.tools.screenMarquee=big?it=>this.inScreenRect(it,mq):()=>false;
+}
+try{this.withScale(p,()=>app.tools.up(e,p.x,p.y));}finally{app.tools.screenMarquee=null;}
 this.dragZ=null;
 app.requestDraw();
 });

@@ -1,6 +1,6 @@
 import{placePoly,aabb,polysOverlap,samplePoly,isConvex,pointInPoly,centroid,distPointSeg,inset,circlePoly}from'./geom.js';
 import{fmtM,DEG}from'./util.js';
-export const RULES_VERSION=5;
+export const RULES_VERSION=6;
 export const STATUS={VALID:'valid',WARNING:'warning',INVALID:'invalid'};
 export const GAME={
 OK_STATUSES:[0,2,9,13,61],
@@ -131,6 +131,8 @@ if(nat&&nat[name]!==undefined)return nat[name];
 return GAME.STRUCT_DEFAULTS[name];
 }
 const flag=(def,name)=>!!prop(def,name);
+const FOUNDATION_NATIVES=new Set(['FacilityRefinery','AssemblyStation','PowerPlant','PipelineSilo','ResourceTransferStation','LiquidTransferStation','PowerPole']);
+const onFoundationOK=def=>flag(def,'bIsBuiltOnFoundation')||(!!def&&FOUNDATION_NATIVES.has(def.native)&&((def.placement||{}).bIsBuiltOnFoundation!==false));
 const MAP_RULE={NotBuildableNearBorder:0,OnlyBuildableNearBorder:1,OptionallyBuildableNearBorder:2};
 const FIELD_KIND={SalvageField:'salvage',ComponentsField:'components',SulfurField:'sulfur',CoalField:'coal',OilField:'oil'};
 const RAIL_LOCATIONS=new Set(['RailTrackLarge','RailTrackSmall','RailTrackCrane']);
@@ -140,6 +142,7 @@ const isDeployed=def=>/^Deployed/.test((def&&def.native)||'');
 const isPowerStructure=def=>!!def&&def.native!=='PowerLine'&&(/^Power(Pole|Plant)$/.test(def.native)||
 (def.sockets||[]).some(s=>/PowerSocket/.test(s.name||'')));
 const isBridgeBlocker=b=>b.kind==='structure'&&/Bridge|Drawbridge/i.test((b.actor||'')+' '+(b.asset||''));
+const BENDABLE_NATIVES=new Set(['RailwayTrack','CraneRailwayTrack','BuiltRoad','Pipeline']);
 export function splineInfo(def){
 if(!def)return null;
 if(def._splineInfo!==undefined)return def._splineInfo;
@@ -149,15 +152,15 @@ if(sp&&((sp.connectors||[]).length||(sp.props||{}).ConnectorMaxLength!=null)){
 const seg=(def.collision||[]).find(c=>c.role==='splineFootprint'&&c.a&&c.b);
 const min=num(prop(def,'ConnectorMinLength'),0),max=num(prop(def,'ConnectorMaxLength'),800);
 const connectors=(sp.connectors||[]).map(c=>({name:c.name,props:Object.assign({},GAME.CONNECTOR_DEFAULTS,c.props||{})}));
-const curved=def.native==='FortConnector';
+const trench=def.native==='FortConnector',curved=trench||BENDABLE_NATIVES.has(def.native);
 const auto=!curved&&flag(def,'bIsConnector')&&!flag(def,'bIsManualConnector');
 let s0=0,L=seg?Math.hypot(seg.b[0]-seg.a[0],seg.b[1]-seg.a[1]):0,side=0;
-if(auto||curved){
+if(auto||trench){
 const xs=(def.sockets||[]).filter(s=>s.p&&(s.tags||[]).length).map(s=>s.p[0]);
 if(xs.length>=2){s0=Math.min(...xs);L=Math.max(...xs)-s0;}
-else if(curved&&seg){s0=Math.min(seg.a[0],seg.b[0]);L=Math.abs(seg.b[0]-seg.a[0]);}
+else if(trench&&seg){s0=Math.min(seg.a[0],seg.b[0]);L=Math.abs(seg.b[0]-seg.a[0]);}
 }
-if(curved)side=Math.max(0,...(def.collision||[]).filter(c=>c.role==='splineFootprint'&&c.a&&c.b&&Math.abs(c.a[1]-c.b[1])<1).map(c=>Math.abs(c.a[1])));
+if(trench)side=Math.max(0,...(def.collision||[]).filter(c=>c.role==='splineFootprint'&&c.a&&c.b&&Math.abs(c.a[1]-c.b[1])<1).map(c=>Math.abs(c.a[1])));
 if(!(L>1))L=Math.max(0,...(def.sockets||[]).map(s=>(s.p?s.p[0]:0)));
 if(!(L>1))L=Math.max(min,300);
 const defLen=auto?L:Math.min(Math.max(L,min),max);
@@ -269,7 +272,7 @@ const top=b.surface&&ctx.rockTop?ctx.rockTop(x,y):b.zMax;
 if(!(top>best.z)||top>zTop)return;
 best={z:top,kind:isBridgeBlocker(b)?'bridge':'blocker',h,blocker:b};
 });
-if(foundations&&g&&flag(g.def,'bIsBuiltOnFoundation')&&ctx.planned)ctx.planned.query([x,y,x,y],p=>{
+if(foundations&&g&&onFoundationOK(g.def)&&ctx.planned)ctx.planned.query([x,y,x,y],p=>{
 if(p.id===ctx.selfId||(ctx.ignoreIds&&ctx.ignoreIds.has(p.id))||!isFoundation(p.def)||!pointInPoly(x,y,p.poly))return;
 const top=plannedZ(p,ctx)[1];
 if(top>best.z-1&&top<=zTop)best={z:top,kind:'foundation',h,planned:p};
@@ -280,9 +283,10 @@ if(ws>=h+o.WATER_GHOST_LIFT_CM&&ws>best.z&&ws<=zTop)best={z:ws,kind:'water',h};
 }
 return best;
 }
-function plannedCollision(p,ctx){
+export function plannedCollision(p,ctx){
 if(p._col!==undefined)return p._col;
 const parts=(p.def.collision||[]).filter(c=>c.role==='mesh'&&c.enabled!==false&&!/NoCollision|Overlap/i.test(c.profile||'')&&
+!(c.tags||[]).includes('RoofVisibility')&&
 ((c.type==='convex'&&Array.isArray(c.pts)&&c.pts.length>=3)||(c.type==='box'&&c.e)));
 if(!parts.length)return(p._col=null);
 const hidden=new Set(),mine=itemSockets(p.def,p.t);
@@ -331,7 +335,7 @@ return isFinite(h)?[h+zr[0],h+zr[1]]:[-Infinity,Infinity];
 }
 function qualifies(kind,def){
 if(kind==='bridge')return flag(def,'bBuildOnBridges');
-if(kind==='foundation')return flag(def,'bIsBuiltOnFoundation');
+if(kind==='foundation')return onFoundationOK(def);
 if(kind==='water')return flag(def,'bBuildOnWater');
 if(kind==='blocker'||kind==='road')return flag(def,'bIsBuiltOnCamera');
 return false;
@@ -848,7 +852,8 @@ let hitP=null;
 if(ctx.planned)ctx.planned.query(s.bb,p=>{
 if(p.id===ctx.selfId||(ctx.ignoreIds&&ctx.ignoreIds.has(p.id))||!p.def)return;
 if(!selfFoundation&&linked.has(p.id))return;
-if(flag(def,'bIsBuiltOnFoundation')&&isFoundation(p.def))return;
+if(onFoundationOK(def)&&isFoundation(p.def))return;
+if(selfFoundation&&onFoundationOK(p.def))return;
 const col=plannedCollision(p,ctx);
 if(col){
 for(const c of col){

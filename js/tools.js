@@ -1,6 +1,6 @@
 import{rot,pointInPoly,distPointSeg,aabb,placePoly}from'./geom.js';
 import{newId,normDeg,DEG}from'./util.js';
-import{evaluate,itemSockets,isDrawnSpline,splineInfo,connectorPath,itemLen}from'./rules.js';
+import{evaluate,itemSockets,isDrawnSpline,splineInfo,connectorPath,itemLen,itemBend,itemChord,bendProblem}from'./rules.js';
 import{fmtM}from'./util.js';
 import{STATUS_COLORS}from'./view.js';
 import{socketsMatch}from'./catalog.js';
@@ -130,6 +130,8 @@ const o0=si.s0||0,x0=d.x0-o0*Math.cos(yaw*DEG),y0=d.y0-o0*Math.sin(yaw*DEG);
 Object.assign(it,{x:x0,y:y0,yaw:normDeg(yaw),len:Math.max(10,Math.round(len))});
 if(si.curved){delete it.bend;delete it.chord;}
 }
+if(d.last&&bendProblem(def,it)){for(const k of Object.keys(it))if(!(k in d.last))delete it[k];Object.assign(it,d.last);}
+else if(!bendProblem(def,it))d.last=JSON.parse(JSON.stringify(it));
 this.ghost.yaw=0;
 this.evalGhosts([it],null);
 }
@@ -160,9 +162,48 @@ const end=cp?cp.end:[s0+L,0];
 const W=([lx,ly])=>{const[dx,dy]=rot(lx,ly,it.yaw);return[it.x+dx,it.y+dy];};
 return{it,def,si,start:W([s0,0]),end:W(end),r:7/app.renderer.cam.scale};
 }
+handleAt(sh,x,y){
+return sh?['end','start'].map(k=>[k,Math.hypot(x-sh[k][0],y-sh[k][1])]).filter(([,dd])=>dd<sh.r*1.8).sort((p,q)=>p[1]-q[1]).map(([k])=>k)[0]||null:null;
+}
+startHandleTurn(x,y){
+const sh=this.splineHandles(),which=this.handleAt(sh,x,y);
+if(!which||!sh.si.curved)return false;
+const node=sh[which];
+this.drag={kind:'splineTurn',which,it:sh.it,def:sh.def,si:sh.si,o:JSON.parse(JSON.stringify(sh.it)),node,start:sh.start,
+a0:null,bend0:itemBend(sh.def,sh.it),chord0:itemChord(sh.def,sh.it),moved:false,last:null};
+return true;
+}
+splineTurnMove(d,x,y,e){
+const app=this.app,it=d.it,def=d.def;
+if(Math.hypot(x-d.node[0],y-d.node[1])*app.renderer.cam.scale<6)return;
+const a=Math.atan2(y-d.node[1],x-d.node[0])/DEG;
+if(d.a0==null){d.a0=a;return;}
+if(!d.moved){d.moved=true;app.history.push('Turn '+(def.title||def.code)+' '+d.which);this.movingIds=new Set([it.id]);d.last=JSON.parse(JSON.stringify(it));}
+let delta=normDeg(a-d.a0);
+if(e&&e.shiftKey)delta=Math.round(delta/app.settings.rotateStep)*app.settings.rotateStep;
+const o=d.o,s0=d.si.s0||0;
+let bend,chord,pose;
+if(d.which==='end'){bend=d.bend0+delta;chord=d.chord0;pose={x:o.x,y:o.y,yaw:o.yaw,len:o.len};}
+else{
+const yaw=normDeg(o.yaw+delta);
+bend=d.bend0-delta;chord=d.chord0-delta;
+pose={x:d.start[0]-s0*Math.cos(yaw*DEG),y:d.start[1]-s0*Math.sin(yaw*DEG),yaw,len:o.len};
+}
+bend=normDeg(bend);chord=normDeg(chord);
+if(Math.abs(bend)>179||Math.abs(chord)>89)return;
+Object.assign(it,pose);
+it.bend=Math.round(bend*10)/10;it.chord=Math.round(chord*10)/10;
+if(!it.bend&&!it.chord){delete it.bend;delete it.chord;}
+if(bendProblem(def,it)){for(const k of Object.keys(it))if(!(k in d.last))delete it[k];Object.assign(it,d.last);}
+else d.last=JSON.parse(JSON.stringify(it));
+delete it._poly;delete it._polyKey;
+const now=performance.now();
+if(now-(d.lastEval||0)>100){d.lastEval=now;this.evalGhosts([it],this.movingIds);}
+app.requestDraw();app.emit('selection');
+}
 splineHandleMove(d,x,y,e){
 const app=this.app,it=d.it,si=d.si,def=d.def;
-if(!d.moved){if(Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<3)return;d.moved=true;app.history.push('Edit '+(def.title||def.code));this.movingIds=new Set([it.id]);}
+if(!d.moved){if(Math.hypot(x-d.x0,y-d.y0)*app.renderer.cam.scale<3)return;d.moved=true;app.history.push('Edit '+(def.title||def.code));this.movingIds=new Set([it.id]);d.last=JSON.parse(JSON.stringify(it));}
 let px=x,py=y,snapYaw=null;
 this.snapMark=null;
 const sn=this.splineEndSnap(def,x,y,it.id);
@@ -190,6 +231,8 @@ const[ex,ey]=d.end,ch=si.curved&&(+d.o.bend||+d.o.chord)?(d.o.chord!=null?+d.o.c
 const yaw=normDeg(Math.atan2(ey-py,ex-px)/DEG-ch);
 Object.assign(it,{x:px-s0*Math.cos(yaw*DEG),y:py-s0*Math.sin(yaw*DEG),yaw,len:clampLen(Math.hypot(ex-px,ey-py))});
 }
+if(bendProblem(def,it)){for(const k of Object.keys(it))if(!(k in d.last))delete it[k];Object.assign(it,d.last);}
+else d.last=JSON.parse(JSON.stringify(it));
 delete it._poly;delete it._polyKey;
 const now=performance.now();
 if(now-(d.lastEval||0)>100){d.lastEval=now;this.evalGhosts([it],this.movingIds);}
@@ -311,7 +354,7 @@ const app=this.app;
 if(e.button===1||this.spaceDown||(this.active==='pan'&&e.button===0)){this.drag={kind:'pan',sx:e.clientX,sy:e.clientY};return;}
 if(e.button===2){
 if(this.ghost)this.cancelGhost();else if(this.draft)this.finishDraft();
-else if(this.active==='select')this.startRightRotate(x,y);
+else if(this.active==='select'&&!this.startHandleTurn(x,y))this.startRightRotate(x,y);
 return;
 }
 if(e.button!==0)return;
@@ -325,7 +368,7 @@ this.placeGhost();return;
 const tool=this.active;
 if(tool==='select'){
 const sh=this.splineHandles();
-const which=sh&&['end','start'].map(k=>[k,Math.hypot(x-sh[k][0],y-sh[k][1])]).filter(([,dd])=>dd<sh.r*1.8).sort((p,q)=>p[1]-q[1]).map(([k])=>k)[0];
+const which=this.handleAt(sh,x,y);
 if(which){
 this.drag={kind:'splineHandle',which,it:sh.it,def:sh.def,si:sh.si,o:JSON.parse(JSON.stringify(sh.it)),start:sh.start,end:sh.end,x0:x,y0:y,moved:false};
 return;
@@ -385,6 +428,7 @@ app.requestDraw();app.emit('selection');return;
 }
 if(d&&d.kind==='rrotate'){this.rightRotateMove(d,x,y,e);return;}
 if(d&&d.kind==='splineHandle'){this.splineHandleMove(d,x,y,e);return;}
+if(d&&d.kind==='splineTurn'){this.splineTurnMove(d,x,y,e);return;}
 if(d&&d.kind==='marquee'){this.marquee[2]=x;this.marquee[3]=y;app.requestDraw();return;}
 if(d&&d.kind==='erase'){this.eraseAt(x,y);return;}
 if(d&&d.kind==='binoc'&&this.binoc){this.binoc.b=[x,y];this.binoc.zb=groundZ(app,x,y);app.requestDraw();return;}
@@ -409,6 +453,7 @@ if(d.kind==='move'&&d.moved){this.movingIds=null;this.snapMark=null;app.changed(
 if(d.kind==='rotate'&&d.pushed){this.movingIds=null;app.changed();}
 if(d.kind==='rrotate'&&d.moved){this.movingIds=null;app.changed();}
 if(d.kind==='splineHandle'&&d.moved){this.movingIds=null;this.snapMark=null;app.changed();}
+if(d.kind==='splineTurn'&&d.moved){this.movingIds=null;app.changed();}
 if(d.kind==='marquee'){
 const[x0,y0,x1,y1]=this.marquee,bb=[Math.min(x0,x1),Math.min(y0,y1),Math.max(x0,x1),Math.max(y0,y1)];
 this.marquee=null;
@@ -575,7 +620,7 @@ const[x0,y0,x1,y1]=this.marquee;
 g.fillStyle='rgba(127,211,255,0.1)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
 g.strokeStyle='#7fd3ff';g.lineWidth=px;g.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
 }
-const sh=!this.ghost&&(!this.drag||this.drag.kind==='splineHandle')?this.splineHandles():null;
+const sh=!this.ghost&&(!this.drag||this.drag.kind==='splineHandle'||this.drag.kind==='splineTurn')?this.splineHandles():null;
 if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
 g.beginPath();g.arc(p[0],p[1],6*px,0,2*Math.PI);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=px;g.stroke();
 }

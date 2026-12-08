@@ -729,7 +729,7 @@ const[x0,y0,x1,y1]=this.mq;
 g.fillStyle='rgba(127,211,255,0.12)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
 g.strokeStyle='#7fd3ff';g.lineWidth=1;g.strokeRect(Math.min(x0,x1)+0.5,Math.min(y0,y1)+0.5,Math.abs(x1-x0),Math.abs(y1-y0));
 }
-const sh=!tools.ghost&&(!tools.drag||tools.drag.kind==='splineHandle')?tools.splineHandles():null;
+const sh=!tools.ghost&&(!tools.drag||tools.drag.kind==='splineHandle'||tools.drag.kind==='splineTurn')?tools.splineHandles():null;
 if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
 const s=this.project(p[0],p[1],this.surfaceZ(p[0],p[1])+30);
 if(s){g.beginPath();g.arc(s[0],s[1],7,0,7);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=1;g.stroke();}
@@ -833,6 +833,14 @@ this.mouse=local(e);
 const t=app.tools;
 if(e.button===2){
 if(!t.ghost&&!t.draft&&t.active==='select'){
+const sh=t.splineHandles();
+if(sh)for(const k of['end','start']){
+const[hx,hy]=sh[k],hz=this.surfaceZ(hx,hy),s=this.project(hx,hy,hz+30);
+if(s&&Math.hypot(s[0]-this.mouse[0],s[1]-this.mouse[1])<11){
+const hp={x:hx,y:hy,z:hz};this.dragZ=hz;this.withScale(hp,()=>t.down(e,hx,hy));
+if(t.drag&&t.drag.kind==='splineTurn'){app.requestDraw();return;}
+}
+}
 const p=pick(e,{structures:true});
 if(p&&p.item){this.withScale(p,()=>t.down(e,p.x,p.y));if(t.drag&&t.drag.kind==='rrotate'){this.dragZ=p.z;app.requestDraw();return;}}
 }

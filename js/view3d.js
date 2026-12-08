@@ -1,5 +1,5 @@
 import*as THREE from'three';
-import{modelOf,buildModelGeometry,bendGeometry,Soup}from'./models.js';
+import{modelOf,buildModelGeometry,subdivideX,subdivideLinesX,bendSub,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
 import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen,isBent}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
@@ -17,6 +17,23 @@ rock:[[0.4,0.39,0.37],[0.46,0.45,0.42]],building:[[0.72,0.67,0.57],[0.5,0.3,0.23
 fence:[[0.48,0.4,0.28],[0.52,0.44,0.3]],bridge:[[0.55,0.5,0.44],[0.6,0.55,0.48]],prop:[[0.55,0.49,0.4],[0.6,0.54,0.45]],
 bush:[[0.3,0.42,0.22],[0.34,0.48,0.25]],other:[[0.5,0.48,0.45],[0.56,0.54,0.5]],
 };
+function curveTable(cp,span){
+const N=256,s0=cp.start[0],X=new Float64Array(N+1),Y=new Float64Array(N+1),C=new Float64Array(N+1),S=new Float64Array(N+1),H=new Float64Array(N+1);
+for(let i=0;i<=N;i++){const u=i/N,p=cp.point(u),h=cp.heading(u);X[i]=p[0];Y[i]=p[1];H[i]=h;C[i]=Math.cos(h);S[i]=Math.sin(h);}
+const exact=cp.mapSpan(span),exactH=cp.headingSpan(span),out=[0,0];
+const map=([x,y])=>{
+if(x<=s0||x>=s0+span)return exact([x,y]);
+const f=(x-s0)/span*N,i=Math.min(N-1,f|0),t=f-i;
+const px=X[i]+(X[i+1]-X[i])*t,py=Y[i]+(Y[i+1]-Y[i])*t,c=C[i]+(C[i+1]-C[i])*t,sn=S[i]+(S[i+1]-S[i])*t;
+out[0]=px-y*sn;out[1]=py+y*c;return out;
+};
+const heading=x=>{
+if(x<=s0||x>=s0+span)return exactH(x);
+const f=(x-s0)/span*N,i=Math.min(N-1,f|0);
+return H[i]+(H[i+1]-H[i])*(f-i);
+};
+return{map,heading};
+}
 export class View3D{
 constructor(app,center){
 this.app=app;
@@ -453,18 +470,30 @@ return gm?gm.peek(this.app.catalog.get(it.code),it)+(gm.sharp?'s':''):'own';
 }
 structGeometry(def,it){
 const spline=def&&isDrawnSpline(def)&&it.len>0;
-const key=(def?def.code:it.code)+(spline?'@'+Math.round(it.len)+(isBent(it)?'/'+(it.bend||0)+'/'+(it.chord??''):''):'');
+const key=(def?def.code:it.code)+(spline?'@'+Math.round(it.len):'');
 let e=this.modelCache.get(key);
-if(!e){
-let geo=buildModelGeometry(THREE,modelOf(def,it,this.app.borrowedModels),def,this.app.catalog);
-const cp=geo&&spline&&isBent(it)?connectorPath(def,it):null;
-if(cp){const L=itemLen(def,it),g2=bendGeometry(THREE,geo,cp.mapSpan(L),cp.headingSpan(L),Math.max(50,L/32));geo.dispose();geo=g2;}
+if(e===undefined){
+const geo=buildModelGeometry(THREE,modelOf(def,it,this.app.borrowedModels),def,this.app.catalog);
 e=geo?{geo,edges:new THREE.EdgesGeometry(geo,35)}:null;
 if(e){e.geo.userData={shared:true};}
 this.modelCache.set(key,e);
 if(this.modelCache.size>600){const k0=this.modelCache.keys().next().value;const o=this.modelCache.get(k0);if(o){o.geo.dispose();o.edges.dispose();}this.modelCache.delete(k0);}
 }
-return e;
+if(!e||!spline||!isBent(it))return e;
+const cp=connectorPath(def,it);
+if(!cp)return e;
+const bkey=key+'/'+(it.bend||0)+'/'+(it.chord??'');
+const bc=this.bentCache||(this.bentCache=new Map());
+let b=bc.get(bkey);
+if(b){bc.delete(bkey);bc.set(bkey,b);return b;}
+const L=itemLen(def,it),step=Math.max(50,L/32);
+if(!e.sub){e.sub=subdivideX(e.geo,step);e.subEdges={p:subdivideLinesX(e.edges.attributes.position.array,step)};}
+const{map,heading}=curveTable(cp,L);
+b={geo:bendSub(THREE,e.sub,map,heading),edges:bendSub(THREE,e.subEdges,map,heading)};
+b.geo.userData={shared:true};
+bc.set(bkey,b);
+while(bc.size>40){const k0=bc.keys().next().value,o=bc.get(k0);o.geo.dispose();o.edges.dispose();bc.delete(k0);}
+return b;
 }
 makeStructure(it,status,selected,ghost){
 const app=this.app,def=app.catalog.get(it.code),T=this.hd.terrain;
@@ -730,10 +759,19 @@ g.fillStyle='rgba(127,211,255,0.12)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),
 g.strokeStyle='#7fd3ff';g.lineWidth=1;g.strokeRect(Math.min(x0,x1)+0.5,Math.min(y0,y1)+0.5,Math.abs(x1-x0),Math.abs(y1-y0));
 }
 const sh=!tools.ghost&&(!tools.drag||tools.drag.kind==='splineHandle'||tools.drag.kind==='splineTurn')?tools.splineHandles():null;
+const an=tools.activeNodeOf(sh);
 if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
 const s=this.project(p[0],p[1],this.surfaceZ(p[0],p[1])+30);
-if(s){g.beginPath();g.arc(s[0],s[1],7,0,7);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=1;g.stroke();}
+if(!s)continue;
+const col=k==='end'?'#ffd54a':'#7fd3ff',on=an&&an.which===k;
+if(on){
+g.save();g.globalAlpha=0.75*(1-an.phase);
+g.beginPath();g.arc(s[0],s[1],8+12*an.phase,0,7);g.strokeStyle=col;g.lineWidth=2.5;g.stroke();
+g.restore();
 }
+g.beginPath();g.arc(s[0],s[1],on?9:7,0,7);g.fillStyle=col;g.fill();g.strokeStyle=on?'#fff':'#000';g.lineWidth=on?1.5:1;g.stroke();
+}
+if(an&&!tools._pulseT)tools._pulseT=setTimeout(()=>{tools._pulseT=0;app.requestDraw();},16);
 for(const m of[tools.snapMark,tools.splineEnd])if(m){
 const z=T.height(m[0],m[1]),s=this.project(m[0],m[1],(isFinite(z)?z:0)+20);
 if(s){g.beginPath();g.arc(s[0],s[1],7,0,7);g.strokeStyle='#7fd3ff';g.lineWidth=2;g.stroke();}

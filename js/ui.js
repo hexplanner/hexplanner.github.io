@@ -3,7 +3,7 @@ import{TABS}from'./catalog.js';
 import{TOOLS}from'./tools.js';
 import{LAYER_COUNT}from'./project.js';
 import{STATUS_COLORS}from'./view.js';
-import{isDrawnSpline,splineInfo,itemLen}from'./rules.js';
+import{isDrawnSpline,splineInfo,itemLen,itemBend,itemChord,bendRange,connectorRules}from'./rules.js';
 import{RULES_VERSION,PLACEMENT_STATUS}from'./rules.js';
 import{aabb}from'./geom.js';
 import{DEFAULT_SETTINGS}from'./main.js';
@@ -242,6 +242,26 @@ label+(k==='terrain'&&!files.has('terrain.png')&&!files.has('ground.png')&&files
 mapBox.append(el('label.rng','Contours every',el('select',{onchange:e=>{app.settings.contourInterval=+e.target.value;app.saveSettings();app.requestDraw();}},
 [1,2,5,10].map(v=>el('option',{value:v,selected:app.settings.contourInterval===v},v+' m')))));
 }
+function endTurnSlider(it,def){
+const chord=itemChord(def,it),b0=itemBend(def,it),[lo,hi]=bendRange(def,it);
+const val=el('span.muted',b0.toFixed(1)+'°');
+let pushed=false,lastEval=0;
+const apply=v=>{
+if(!pushed){app.history.push('Turn end');pushed=true;}
+it.bend=Math.round(v*10)/10;it.chord=chord;
+if(!it.bend&&!it.chord){delete it.bend;delete it.chord;}
+delete it._poly;delete it._polyKey;
+val.textContent=(+it.bend||0).toFixed(1)+'°';
+const now=performance.now();
+if(now-lastEval>100){lastEval=now;app.tools.evalGhosts([it],new Set([it.id]));}
+app.requestDraw();
+};
+const range=el('input',{type:'range',min:Math.floor(lo*10)/10,max:Math.ceil(hi*10)/10,step:0.1,value:b0,
+oninput:e=>apply(Math.max(lo,Math.min(hi,+e.target.value))),onchange:()=>{pushed=false;app.changed();}});
+range.style.width='100%';
+return el('div.endturn',el('label.rng','End turn ',val),range,
+el('div.muted','allowed '+lo.toFixed(1)+'° to '+hi.toFixed(1)+'° (keeps both ends in place; right drag a node to turn it by hand)'));
+}
 function swapMenu(items){
 const first=app.catalog.get(items[0].code),opts=app.catalog.swapOptions(first);
 if(!opts.length)return null;
@@ -298,8 +318,9 @@ num('yaw°',it.yaw.toFixed(1),v=>it.yaw=v,1)));
 const si=def&&isDrawnSpline(def)?splineInfo(def):null;
 if(si)insp.append(el('div.row3',num('length m',(itemLen(def,it)/100).toFixed(2),v=>it.len=Math.max(0.1,v)*100,0.1),
 el('div.muted','game: '+fmtM(si.min,1)+' - '+fmtM(si.max,1))));
-if(si&&si.curved)insp.append(el('div.row3',num('bend°',(+it.bend||0).toFixed(1),v=>{it.bend=Math.max(-179,Math.min(179,v));delete it.chord;},5),
+if(si&&si.curved&&!connectorRules(def))insp.append(el('div.row3',num('bend°',(+it.bend||0).toFixed(1),v=>{it.bend=Math.max(-179,Math.min(179,v));delete it.chord;},5),
 el('div.muted','drag the end from a trench socket to bend it; the inner side must stay >= '+fmtM(si.min,1))));
+if(si&&si.curved)insp.append(endTurnSlider(it,def));
 if(T){const z=T.height(it.x,it.y);if(isFinite(z))insp.append(el('div.muted','ground at centre '+(z/100).toFixed(2)+' m'));}
 if(def&&def._fortCell){const m=swapMenu([it]);if(m)insp.append(m);}
 if(def){

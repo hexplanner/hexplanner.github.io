@@ -162,6 +162,11 @@ const end=cp?cp.end:[s0+L,0];
 const W=([lx,ly])=>{const[dx,dy]=rot(lx,ly,it.yaw);return[it.x+dx,it.y+dy];};
 return{it,def,si,start:W([s0,0]),end:W(end),r:7/app.renderer.cam.scale};
 }
+activeNodeOf(sh){
+const a=this.activeNode;
+if(!a||!sh||sh.it.id!==a.id)return null;
+return{which:a.which,phase:((performance.now()-a.t0)%1100)/1100};
+}
 handleAt(sh,x,y){
 return sh?['end','start'].map(k=>[k,Math.hypot(x-sh[k][0],y-sh[k][1])]).filter(([,dd])=>dd<sh.r*1.8).sort((p,q)=>p[1]-q[1]).map(([k])=>k)[0]||null:null;
 }
@@ -169,33 +174,44 @@ startHandleTurn(x,y){
 const sh=this.splineHandles(),which=this.handleAt(sh,x,y);
 if(!which||!sh.si.curved)return false;
 const node=sh[which];
+this.activeNode={id:sh.it.id,which,t0:performance.now()};
 this.drag={kind:'splineTurn',which,it:sh.it,def:sh.def,si:sh.si,o:JSON.parse(JSON.stringify(sh.it)),node,start:sh.start,
 a0:null,bend0:itemBend(sh.def,sh.it),chord0:itemChord(sh.def,sh.it),moved:false,last:null};
 return true;
 }
 splineTurnMove(d,x,y,e){
 const app=this.app,it=d.it,def=d.def;
-if(Math.hypot(x-d.node[0],y-d.node[1])*app.renderer.cam.scale<6)return;
+if(Math.hypot(x-d.node[0],y-d.node[1])*app.renderer.cam.scale<12)return;
 const a=Math.atan2(y-d.node[1],x-d.node[0])/DEG;
-if(d.a0==null){d.a0=a;return;}
-if(!d.moved){d.moved=true;app.history.push('Turn '+(def.title||def.code)+' '+d.which);this.movingIds=new Set([it.id]);d.last=JSON.parse(JSON.stringify(it));}
+if(d.a0==null){d.a0=a;d.lastDelta=0;return;}
+if(!d.moved){d.moved=true;app.history.push('Turn '+(def.title||def.code)+' '+d.which);this.movingIds=new Set([it.id]);}
 let delta=normDeg(a-d.a0);
 if(e&&e.shiftKey)delta=Math.round(delta/app.settings.rotateStep)*app.settings.rotateStep;
 const o=d.o,s0=d.si.s0||0;
+const shape=dl=>{
 let bend,chord,pose;
-if(d.which==='end'){bend=d.bend0+delta;chord=d.chord0;pose={x:o.x,y:o.y,yaw:o.yaw,len:o.len};}
+if(d.which==='end'){bend=d.bend0+dl;chord=d.chord0;pose={x:o.x,y:o.y,yaw:o.yaw,len:o.len};}
 else{
-const yaw=normDeg(o.yaw+delta);
-bend=d.bend0-delta;chord=d.chord0-delta;
+const yaw=normDeg(o.yaw+dl);
+bend=d.bend0-dl;chord=d.chord0-dl;
 pose={x:d.start[0]-s0*Math.cos(yaw*DEG),y:d.start[1]-s0*Math.sin(yaw*DEG),yaw,len:o.len};
 }
 bend=normDeg(bend);chord=normDeg(chord);
-if(Math.abs(bend)>179||Math.abs(chord)>89)return;
-Object.assign(it,pose);
-it.bend=Math.round(bend*10)/10;it.chord=Math.round(chord*10)/10;
+if(Math.abs(bend)>179||Math.abs(chord)>89)return null;
+return Object.assign(pose,{bend:Math.round(bend*10)/10,chord:Math.round(chord*10)/10});
+};
+const ok=sh=>sh&&!bendProblem(def,Object.assign({},it,sh));
+let sh=shape(delta);
+if(!ok(sh)){
+let lo=d.lastDelta,hi=delta;
+if(Math.abs(normDeg(hi-lo))>90)hi=lo;
+for(let k=0;k<14;k++){const m=(lo+hi)/2;if(ok(shape(m)))lo=m;else hi=m;}
+delta=lo;sh=shape(delta);
+if(!ok(sh))return;
+}
+d.lastDelta=delta;
+Object.assign(it,sh);
 if(!it.bend&&!it.chord){delete it.bend;delete it.chord;}
-if(bendProblem(def,it)){for(const k of Object.keys(it))if(!(k in d.last))delete it[k];Object.assign(it,d.last);}
-else d.last=JSON.parse(JSON.stringify(it));
 delete it._poly;delete it._polyKey;
 const now=performance.now();
 if(now-(d.lastEval||0)>100){d.lastEval=now;this.evalGhosts([it],this.movingIds);}
@@ -369,6 +385,7 @@ const tool=this.active;
 if(tool==='select'){
 const sh=this.splineHandles();
 const which=this.handleAt(sh,x,y);
+this.activeNode=which?{id:sh.it.id,which,t0:performance.now()}:null;
 if(which){
 this.drag={kind:'splineHandle',which,it:sh.it,def:sh.def,si:sh.si,o:JSON.parse(JSON.stringify(sh.it)),start:sh.start,end:sh.end,x0:x,y0:y,moved:false};
 return;
@@ -621,9 +638,17 @@ g.fillStyle='rgba(127,211,255,0.1)';g.fillRect(Math.min(x0,x1),Math.min(y0,y1),M
 g.strokeStyle='#7fd3ff';g.lineWidth=px;g.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
 }
 const sh=!this.ghost&&(!this.drag||this.drag.kind==='splineHandle'||this.drag.kind==='splineTurn')?this.splineHandles():null;
+const an=this.activeNodeOf(sh);
 if(sh)for(const[p,k]of[[sh.start,'start'],[sh.end,'end']]){
-g.beginPath();g.arc(p[0],p[1],6*px,0,2*Math.PI);g.fillStyle=k==='end'?'#ffd54a':'#7fd3ff';g.fill();g.strokeStyle='#000';g.lineWidth=px;g.stroke();
+const col=k==='end'?'#ffd54a':'#7fd3ff',on=an&&an.which===k;
+if(on){
+g.save();g.globalAlpha=0.75*(1-an.phase);
+g.beginPath();g.arc(p[0],p[1],(7+11*an.phase)*px,0,2*Math.PI);g.strokeStyle=col;g.lineWidth=2.5*px;g.stroke();
+g.restore();
 }
+g.beginPath();g.arc(p[0],p[1],(on?7.5:6)*px,0,2*Math.PI);g.fillStyle=col;g.fill();g.strokeStyle=on?'#fff':'#000';g.lineWidth=(on?1.5:1)*px;g.stroke();
+}
+if(an&&!this._pulseT)this._pulseT=setTimeout(()=>{this._pulseT=0;this.app.requestDraw();},16);
 const h=!this.ghost&&!this.drag&&this.active==='select'?this.rotateHandle():null;
 if(h){
 g.beginPath();g.moveTo(h.it.x,h.it.y);g.lineTo(h.x,h.y);g.strokeStyle='rgba(255,255,255,0.5)';g.lineWidth=px;g.stroke();

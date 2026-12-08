@@ -181,26 +181,52 @@ const c=(si.connectors[0]||{}).props||{},mode=String(c.PathMode||'');
 if(!/Biarc|::Arc$/.test(mode))return null;
 return{mode:/Biarc/.test(mode)?'biarc':'arc',minRadius:num(c.MinRadius,0),maxArc:num(c.MaxArcAngle,0),buffer:Math.max(0,num(c.MinBuffer,0))};
 }
-export function biarcPath(s0,E,b,buffer){
+const BIARC_MEMO=new Map();
+export function biarcPath(s0,E,b,buffer,maxArc=0){
+const mk=s0+'|'+E[0]+'|'+E[1]+'|'+b+'|'+buffer+'|'+maxArc;
+const hit=BIARC_MEMO.get(mk);
+if(hit!==undefined)return hit;
 const t1=[Math.cos(b),Math.sin(b)];
 const A=[s0+buffer,0],B=[E[0]-buffer*t1[0],E[1]-buffer*t1[1]];
-const v=[B[0]-A[0],B[1]-A[1]],tt=[1+t1[0],t1[1]],vt=v[0]*tt[0]+v[1]*tt[1],vv=v[0]*v[0]+v[1]*v[1];
-const den=2*(1-t1[0]);
-let d;
-if(den<1e-9){const vt1=v[0]*t1[0]+v[1]*t1[1];if(vt1<=1e-6)return null;d=vv/(4*vt1);}
-else d=(-vt+Math.sqrt(vt*vt+den*vv))/den;
-if(!(d>0)||!isFinite(d))return null;
-const J=[(A[0]+d+B[0]-d*t1[0])/2,(A[1]+B[1]-d*t1[1])/2];
+const v=[B[0]-A[0],B[1]-A[1]],vv=v[0]*v[0]+v[1]*v[1],c=t1[0];
 const wrap=a=>{while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a;};
 const arc=(P,h0,Q)=>{
-const cx=Q[0]-P[0],cy=Q[1]-P[1],c=Math.hypot(cx,cy),phi=wrap(Math.atan2(cy,cx)-h0);
-const len=Math.abs(phi)<1e-7?c:c*phi/Math.sin(phi);
-return{kind:'arc',P,h0,len,k:len>1e-9?2*phi/len:0,sweep:2*phi,r:Math.abs(phi)<1e-7?Infinity:c/(2*Math.abs(Math.sin(phi)))};
+const cx=Q[0]-P[0],cy=Q[1]-P[1],ch=Math.hypot(cx,cy),phi=wrap(Math.atan2(cy,cx)-h0);
+const len=Math.abs(phi)<1e-7?ch:ch*phi/Math.sin(phi);
+return{kind:'arc',P,h0,len,k:len>1e-9?2*phi/len:0,sweep:2*phi,r:Math.abs(phi)<1e-7?Infinity:ch/(2*Math.abs(Math.sin(phi)))};
 };
+const member=k=>{
+const u=[1+k*t1[0],k*t1[1]],vu=v[0]*u[0]+v[1]*u[1],qa=2*k*(c-1);
+let d1;
+if(Math.abs(qa)<1e-9){if(vu<=1e-9)return null;d1=vv/(2*vu);}
+else{const disc=vu*vu-qa*vv;if(disc<0)return null;d1=(vu-Math.sqrt(disc))/qa;if(!(d1>0))d1=(vu+Math.sqrt(disc))/qa;}
+if(!(d1>0)||!isFinite(d1))return null;
+const d2=k*d1,S=[A[0]+d1,A[1]],T=[B[0]-d2*t1[0],B[1]-d2*t1[1]];
+const J=[(d2*S[0]+d1*T[0])/(d1+d2),(d2*S[1]+d1*T[1])/(d1+d2)];
 const a1=arc(A,0,J),a2=arc(J,a1.sweep,B);
+if(Math.abs(wrap(a1.sweep+a2.sweep-b))>1e-3)return null;
+const minR=Math.min(Math.abs(a1.sweep)<1e-4?Infinity:a1.r,Math.abs(a2.sweep)<1e-4?Infinity:a2.r);
+const over=maxArc>0?Math.max(0,Math.abs(a1.sweep)/DEG-maxArc,Math.abs(a2.sweep)/DEG-maxArc):0;
+return{a1,a2,score:over>0?-over:Math.min(minR,1e9)};
+};
+let best=null,bestL=0;
+for(let i=-16;i<=16;i++){const L=i/16*Math.log(16),m=member(Math.exp(L));if(m&&(!best||m.score>best.score+1e-6)){best=m;bestL=L;}}
+if(best){
+let lo=bestL-Math.log(16)/16,hi=bestL+Math.log(16)/16;
+const f=L=>{const m=member(Math.exp(L));return m?m.score:-Infinity;};
+for(let i=0;i<24;i++){const m1=lo+(hi-lo)*0.382,m2=lo+(hi-lo)*0.618;if(f(m1)<f(m2))lo=m1;else hi=m2;}
+const m=member(Math.exp((lo+hi)/2));
+if(m&&m.score>=best.score-1e-6)best=m;
+}
+let res=null;
+if(best){
+const{a1,a2}=best;
 const segs=[{kind:'arc',P:[s0,0],h0:0,len:buffer,k:0,sweep:0,r:Infinity},a1,a2,{kind:'arc',P:B,h0:b,len:buffer,k:0,sweep:0,r:Infinity}];
-const endErr=Math.abs(wrap(a1.sweep+a2.sweep-b));
-return{segs,total:segs.reduce((q,g)=>q+g.len,0),arcs:[a1,a2].map(a=>({r:a.r,sweep:a.sweep/DEG})),ok:endErr<1e-3&&a1.len>=0&&a2.len>=0};
+res={segs,total:segs.reduce((q,g)=>q+g.len,0),arcs:[a1,a2].map(a=>({r:a.r,sweep:a.sweep/DEG})),ok:true};
+}
+if(BIARC_MEMO.size>4000)BIARC_MEMO.clear();
+BIARC_MEMO.set(mk,res);
+return res;
 }
 function segAt(segs,s){
 for(let i=0;i<segs.length;i++){
@@ -219,7 +245,7 @@ const R=connectorRules(def);
 if(!R||!isBent(t))return null;
 const L=itemLen(def,t),b=itemBend(def,t)*DEG,ch=itemChord(def,t)*DEG,s0=splineInfo(def).s0;
 const E=[s0+L*Math.cos(ch),L*Math.sin(ch)];
-const ba=biarcPath(s0,E,b,R.buffer);
+const ba=biarcPath(s0,E,b,R.buffer,R.maxArc);
 if(!ba||!ba.ok)return{status:'ConnectorConfigurationInvalid',text:'no curve fits these ends'};
 for(const a of ba.arcs){
 if(Math.abs(a.sweep)<0.05)continue;
@@ -228,12 +254,24 @@ if(R.maxArc>0&&Math.abs(a.sweep)>R.maxArc+0.05)return{status:'ConnectorRadiusInv
 }
 return null;
 }
+export function bendRange(def,t){
+const chord=itemChord(def,t),b0=itemBend(def,t);
+const ok=b=>Math.abs(b)<=179&&!bendProblem(def,Object.assign({},t,{bend:b,chord}));
+const edge=dir=>{
+let good=b0,bad=null;
+for(let b=b0+dir*3;Math.abs(b)<=179;b+=dir*3){if(ok(b))good=b;else{bad=b;break;}}
+if(bad==null)return dir>0?Math.max(good,Math.min(179,179)):Math.min(good,-179);
+for(let k=0;k<10;k++){const m=(good+bad)/2;if(ok(m))good=m;else bad=m;}
+return good;
+};
+return[edge(-1),edge(1)];
+}
 export function connectorPath(def,t){
 const si=splineInfo(def);
 if(!si||!si.curved)return null;
 const L=itemLen(def,t),b=itemBend(def,t)*DEG,ch=itemChord(def,t)*DEG,s0=si.s0;
 const E=[s0+L*Math.cos(ch),L*Math.sin(ch)],k=L;
-const R=connectorRules(def),ba=R&&isBent(t)?biarcPath(s0,E,b,R.buffer):null;
+const R=connectorRules(def),ba=R&&isBent(t)?biarcPath(s0,E,b,R.buffer,R.maxArc):null;
 if(ba&&ba.ok)return pathFrom(si,L,b,ch,s0,E,u=>segAt(ba.segs,u*ba.total).slice(0,2),u=>segAt(ba.segs,u*ba.total)[2],ba);
 const P=u=>{
 const u2=u*u,u3=u2*u,h00=2*u3-3*u2+1,h10=u3-2*u2+u,h01=-2*u3+3*u2,h11=u3-u2;

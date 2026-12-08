@@ -133,31 +133,44 @@ s.tri(a,b,c,ny>0.7*Math.hypot(nx,ny,nz)?top:col,null);
 }
 g.dispose();
 }
-export function bendGeometry(THREE,geo,map,heading,step){
+export function subdivideX(geo,step){
 if(geo.index)geo=geo.toNonIndexed();
-const P=geo.attributes.position.array,N=geo.attributes.normal?geo.attributes.normal.array:null;
-const C=geo.attributes.color?geo.attributes.color.array:null;
-const op=[],on=[],oc=[],lim=Math.max(1,step)/100;
-const vert=i=>({p:[P[i*3],P[i*3+1],P[i*3+2]],n:N?[N[i*3],N[i*3+1],N[i*3+2]]:[0,1,0],c:C?[C[i*3],C[i*3+1],C[i*3+2]]:[1,1,1]});
-const mid=(a,b)=>({p:a.p.map((v,k)=>(v+b.p[k])/2),n:a.n.map((v,k)=>(v+b.n[k])/2),c:a.c.map((v,k)=>(v+b.c[k])/2)});
-const emit=v=>{
-const x=v.p[0]*100,y=v.p[2]*100,q=map([x,y]),h=heading(x),cs=Math.cos(h),sn=Math.sin(h);
-op.push(q[0]/100,v.p[1],q[1]/100);
-on.push(v.n[0]*cs-v.n[2]*sn,v.n[1],v.n[0]*sn+v.n[2]*cs);
-oc.push(...v.c);
-};
+const P=geo.attributes.position.array,N=geo.attributes.normal?geo.attributes.normal.array:null,C=geo.attributes.color?geo.attributes.color.array:null;
+const lim=Math.max(1,step)/100,op=[],on=[],oc=[];
+const V=i=>[P[i*3],P[i*3+1],P[i*3+2],N?N[i*3]:0,N?N[i*3+1]:1,N?N[i*3+2]:0,C?C[i*3]:1,C?C[i*3+1]:1,C?C[i*3+2]:1];
+const mid=(a,b)=>{const m=new Array(9);for(let k=0;k<9;k++)m[k]=(a[k]+b[k])/2;return m;};
+const out=v=>{op.push(v[0],v[1],v[2]);on.push(v[3],v[4],v[5]);oc.push(v[6],v[7],v[8]);};
 const tri=(a,b,c,depth)=>{
-const dab=Math.abs(a.p[0]-b.p[0]),dbc=Math.abs(b.p[0]-c.p[0]),dca=Math.abs(c.p[0]-a.p[0]),m=Math.max(dab,dbc,dca);
-if(m<=lim||depth>12){emit(a);emit(b);emit(c);return;}
+const dab=Math.abs(a[0]-b[0]),dbc=Math.abs(b[0]-c[0]),dca=Math.abs(c[0]-a[0]),m=Math.max(dab,dbc,dca);
+if(m<=lim||depth>12){out(a);out(b);out(c);return;}
 if(m===dab){const d=mid(a,b);tri(a,d,c,depth+1);tri(d,b,c,depth+1);}
 else if(m===dbc){const d=mid(b,c);tri(a,b,d,depth+1);tri(a,d,c,depth+1);}
 else{const d=mid(c,a);tri(a,b,d,depth+1);tri(d,b,c,depth+1);}
 };
-for(let i=0;i+2<P.length/3;i+=3)tri(vert(i),vert(i+1),vert(i+2),0);
+for(let i=0;i+2<P.length/3;i+=3)tri(V(i),V(i+1),V(i+2),0);
+return{p:new Float32Array(op),n:new Float32Array(on),c:new Float32Array(oc)};
+}
+export function subdivideLinesX(pos,step){
+const lim=Math.max(1,step)/100,out=[];
+for(let i=0;i+5<pos.length;i+=6){
+const n=Math.max(1,Math.ceil(Math.abs(pos[i+3]-pos[i])/lim));
+for(let j=0;j<n;j++)for(const f of[j/n,(j+1)/n])out.push(pos[i]+(pos[i+3]-pos[i])*f,pos[i+1]+(pos[i+4]-pos[i+1])*f,pos[i+2]+(pos[i+5]-pos[i+2])*f);
+}
+return new Float32Array(out);
+}
+export function bendSub(THREE,sub,map,heading){
+const P=sub.p,N=sub.n,n=P.length,op=new Float32Array(n),on=N?new Float32Array(n):null;
+const xy=[0,0];
+for(let i=0;i<n;i+=3){
+const x=P[i]*100;xy[0]=x;xy[1]=P[i+2]*100;
+const q=map(xy);
+op[i]=q[0]/100;op[i+1]=P[i+1];op[i+2]=q[1]/100;
+if(on){const h=heading(x),cs=Math.cos(h),sn=Math.sin(h);on[i]=N[i]*cs-N[i+2]*sn;on[i+1]=N[i+1];on[i+2]=N[i]*sn+N[i+2]*cs;}
+}
 const g=new THREE.BufferGeometry();
-g.setAttribute('position',new THREE.Float32BufferAttribute(op,3));
-g.setAttribute('normal',new THREE.Float32BufferAttribute(on,3));
-g.setAttribute('color',new THREE.Float32BufferAttribute(oc,3));
+g.setAttribute('position',new THREE.BufferAttribute(op,3));
+if(on)g.setAttribute('normal',new THREE.BufferAttribute(on,3));
+if(sub.c)g.setAttribute('color',new THREE.BufferAttribute(sub.c,3));
 g.computeBoundingSphere();g.computeBoundingBox();
 return g;
 }

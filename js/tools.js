@@ -178,7 +178,7 @@ if(!sn)chord=Math.max(-89,Math.min(89,chord));
 if(e&&e.shiftKey&&!sn)chord=Math.round(chord/(app.settings.rotateStep/2))*(app.settings.rotateStep/2);
 const bend=sn?normDeg(snapYaw-yaw0):2*chord;
 Object.assign(it,{x:sx-s0*c,y:sy-s0*s,yaw:yaw0,len:clampLen(Math.hypot(vx,vy)),bend:Math.round(bend*10)/10,chord:Math.round(chord*10)/10});
-if(!it.bend){delete it.bend;delete it.chord;}
+if(!it.bend&&!it.chord){delete it.bend;delete it.chord;}
 }else{
 let yaw=Math.atan2(py-sy,px-sx)/DEG;
 if(e&&e.shiftKey&&!sn)yaw=Math.round(yaw/app.settings.rotateStep)*app.settings.rotateStep;
@@ -186,7 +186,7 @@ Object.assign(it,{x:sx-s0*Math.cos(yaw*DEG),y:sy-s0*Math.sin(yaw*DEG),yaw:normDe
 delete it.bend;delete it.chord;
 }
 }else{
-const[ex,ey]=d.end,ch=si.curved&&d.o.bend?(d.o.chord!=null?+d.o.chord:d.o.bend/2):0;
+const[ex,ey]=d.end,ch=si.curved&&(+d.o.bend||+d.o.chord)?(d.o.chord!=null?+d.o.chord:d.o.bend/2):0;
 const yaw=normDeg(Math.atan2(ey-py,ex-px)/DEG-ch);
 Object.assign(it,{x:px-s0*Math.cos(yaw*DEG),y:py-s0*Math.sin(yaw*DEG),yaw,len:clampLen(Math.hypot(ex-px,ey-py))});
 }

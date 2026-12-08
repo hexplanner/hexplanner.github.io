@@ -98,7 +98,7 @@ for(let k=0;x<=L-(r.margin||0)+0.5&&k<200;k++,x+=r.every)for(const p of r.prims)
 return out;
 }
 function derivedModel(def,item){
-const fp=footprintOf(def,item&&item.bend?Object.assign({},item,{bend:0,chord:null}):item);
+const fp=footprintOf(def,item&&(+item.bend||+item.chord)?Object.assign({},item,{bend:0,chord:null}):item);
 const zr=(def&&def.zRange)||[0,def&&def.height?def.height:200];
 const z0=Math.min(0,Math.max(zr[0],-120)),z1=Math.max(40,Math.min(zr[1],1500));
 return[{t:'prism',pts:fp,z0,z1,m:CATEGORY_MAT[def&&def.category]||null}];

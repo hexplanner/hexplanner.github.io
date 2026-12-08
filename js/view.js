@@ -234,7 +234,7 @@ const col=status?STATUS_COLORS[status]:'#aaa';
 this.polyPath(poly);
 g.fillStyle=(def?app.catalog.color(def):'#666')+(ghost?'99':'cc');g.fill();
 const img=def&&app.settings.showTopdown?app.catalog.topdown(def,()=>app.requestDraw()):null;
-if(img&&def.topdownBounds&&!it.bend){
+if(img&&def.topdownBounds&&!(+it.bend||+it.chord)){
 const[a,b,c,d]=def.topdownBounds,si=isDrawnSpline(def)?splineInfo(def):null,stretch=si?(it.len>0?it.len:si.defLen)-si.refLen:0;
 g.save();g.translate(it.x,it.y);g.rotate(it.yaw*DEG);g.globalAlpha=ghost?0.7:1;
 g.drawImage(img,a,b,Math.max(1,c-a+stretch),d-b);g.restore();

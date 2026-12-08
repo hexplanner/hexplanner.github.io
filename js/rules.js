@@ -171,6 +171,7 @@ return info;
 }
 export const itemLen=(def,t)=>{const si=splineInfo(def);return si?(!si.fixed&&t&&t.len>0?t.len:si.defLen):0;};
 export const isDrawnSpline=def=>{const si=splineInfo(def);return!!si&&!si.fixed;};
+export const isBent=t=>!!t&&(!!+t.bend||!!+t.chord);
 export const itemBend=(def,t)=>{const si=splineInfo(def);return si&&si.curved&&t&&t.bend?+t.bend:0;};
 export const itemChord=(def,t)=>{const b=itemBend(def,t);return t&&t.chord!=null&&isFinite(t.chord)?+t.chord:b/2;};
 export function connectorPath(def,t){

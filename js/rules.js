@@ -187,13 +187,15 @@ const u2=u*u,d00=6*u2-6*u,d10=3*u2-4*u+1,d01=-6*u2+6*u,d11=3*u2-2*u;
 const dx=d00*s0+d10*k+d01*E[0]+d11*k*Math.cos(b),dy=d01*E[1]+d11*k*Math.sin(b);
 return Math.atan2(dy,dx);
 };
-const map=([x,y])=>{
+const mapSpan=span=>([x,y])=>{
 if(x<=s0)return[x,y];
-if(x>=s0+si.refLen){const dx=x-s0-si.refLen;return[E[0]+dx*Math.cos(b)-y*Math.sin(b),E[1]+dx*Math.sin(b)+y*Math.cos(b)];}
-const u=(x-s0)/si.refLen,[px,py]=P(u),h=H(u);
+if(x>=s0+span){const dx=x-s0-span;return[E[0]+dx*Math.cos(b)-y*Math.sin(b),E[1]+dx*Math.sin(b)+y*Math.cos(b)];}
+const u=(x-s0)/span,[px,py]=P(u),h=H(u);
 return[px-y*Math.sin(h),py+y*Math.cos(h)];
 };
-return{L,bend:b/DEG,chord:ch/DEG,start:[s0,0],end:E,point:P,heading:H,map,
+const headingSpan=span=>x=>x<=s0?0:x>=s0+span?b:H((x-s0)/span);
+const map=mapSpan(si.refLen);
+return{L,bend:b/DEG,chord:ch/DEG,start:[s0,0],end:E,point:P,heading:H,map,mapSpan,headingSpan,
 pose:(p,yaw)=>{const q=map(p);const h=p[0]<=s0?0:p[0]>=s0+si.refLen?b:H((p[0]-s0)/si.refLen);return{p:q,yaw:(yaw||0)+h/DEG};}};
 }
 export function footprintOf(def,t){

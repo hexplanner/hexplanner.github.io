@@ -98,7 +98,7 @@ for(let k=0;x<=L-(r.margin||0)+0.5&&k<200;k++,x+=r.every)for(const p of r.prims)
 return out;
 }
 function derivedModel(def,item){
-const fp=footprintOf(def,item);
+const fp=footprintOf(def,item&&item.bend?Object.assign({},item,{bend:0,chord:null}):item);
 const zr=(def&&def.zRange)||[0,def&&def.height?def.height:200];
 const z0=Math.min(0,Math.max(zr[0],-120)),z1=Math.max(40,Math.min(zr[1],1500));
 return[{t:'prism',pts:fp,z0,z1,m:CATEGORY_MAT[def&&def.category]||null}];
@@ -132,4 +132,32 @@ const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
 s.tri(a,b,c,ny>0.7*Math.hypot(nx,ny,nz)?top:col,null);
 }
 g.dispose();
+}
+export function bendGeometry(THREE,geo,map,heading,step){
+if(geo.index)geo=geo.toNonIndexed();
+const P=geo.attributes.position.array,N=geo.attributes.normal?geo.attributes.normal.array:null;
+const C=geo.attributes.color?geo.attributes.color.array:null;
+const op=[],on=[],oc=[],lim=Math.max(1,step)/100;
+const vert=i=>({p:[P[i*3],P[i*3+1],P[i*3+2]],n:N?[N[i*3],N[i*3+1],N[i*3+2]]:[0,1,0],c:C?[C[i*3],C[i*3+1],C[i*3+2]]:[1,1,1]});
+const mid=(a,b)=>({p:a.p.map((v,k)=>(v+b.p[k])/2),n:a.n.map((v,k)=>(v+b.n[k])/2),c:a.c.map((v,k)=>(v+b.c[k])/2)});
+const emit=v=>{
+const x=v.p[0]*100,y=v.p[2]*100,q=map([x,y]),h=heading(x),cs=Math.cos(h),sn=Math.sin(h);
+op.push(q[0]/100,v.p[1],q[1]/100);
+on.push(v.n[0]*cs-v.n[2]*sn,v.n[1],v.n[0]*sn+v.n[2]*cs);
+oc.push(...v.c);
+};
+const tri=(a,b,c,depth)=>{
+const dab=Math.abs(a.p[0]-b.p[0]),dbc=Math.abs(b.p[0]-c.p[0]),dca=Math.abs(c.p[0]-a.p[0]),m=Math.max(dab,dbc,dca);
+if(m<=lim||depth>12){emit(a);emit(b);emit(c);return;}
+if(m===dab){const d=mid(a,b);tri(a,d,c,depth+1);tri(d,b,c,depth+1);}
+else if(m===dbc){const d=mid(b,c);tri(a,b,d,depth+1);tri(a,d,c,depth+1);}
+else{const d=mid(c,a);tri(a,b,d,depth+1);tri(d,b,c,depth+1);}
+};
+for(let i=0;i+2<P.length/3;i+=3)tri(vert(i),vert(i+1),vert(i+2),0);
+const g=new THREE.BufferGeometry();
+g.setAttribute('position',new THREE.Float32BufferAttribute(op,3));
+g.setAttribute('normal',new THREE.Float32BufferAttribute(on,3));
+g.setAttribute('color',new THREE.Float32BufferAttribute(oc,3));
+g.computeBoundingSphere();g.computeBoundingBox();
+return g;
 }

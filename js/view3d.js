@@ -1,7 +1,7 @@
 import*as THREE from'three';
-import{modelOf,buildModelGeometry,Soup}from'./models.js';
+import{modelOf,buildModelGeometry,bendGeometry,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
-import{footprintOf,isDrawnSpline,nearBorderEdge,GAME}from'./rules.js';
+import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
 import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
 import{binocText}from'./tools.js';
@@ -456,7 +456,9 @@ const spline=def&&isDrawnSpline(def)&&it.len>0;
 const key=(def?def.code:it.code)+(spline?'@'+Math.round(it.len)+(it.bend?'/'+it.bend+'/'+(it.chord??''):''):'');
 let e=this.modelCache.get(key);
 if(!e){
-const geo=buildModelGeometry(THREE,modelOf(def,it,this.app.borrowedModels),def,this.app.catalog);
+let geo=buildModelGeometry(THREE,modelOf(def,it,this.app.borrowedModels),def,this.app.catalog);
+const cp=geo&&spline&&it.bend?connectorPath(def,it):null;
+if(cp){const L=itemLen(def,it),g2=bendGeometry(THREE,geo,cp.mapSpan(L),cp.headingSpan(L),Math.max(50,L/32));geo.dispose();geo=g2;}
 e=geo?{geo,edges:new THREE.EdgesGeometry(geo,35)}:null;
 if(e){e.geo.userData={shared:true};}
 this.modelCache.set(key,e);

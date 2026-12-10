@@ -65,6 +65,23 @@ if(fx<0||fy<0||fx>=mask.w||fy>=mask.h)return 0;
 return mask.data[fy*mask.w+fx];
 }
 waterDepth(x,y){const v=this.maskAt(this.water,x,y);return this.water&&this.water.drawn?(v>127?100:0):v*5;}
+waterSurfaceGrid(){
+if(this._wsurf)return this._wsurf;
+const W=this.W,H=this.H,m=this.water.data,out=new Float32Array(W*H).fill(NaN),q=new Int32Array(W*H);
+let head=0,tail=0;
+for(let k=0;k<W*H;k++){
+const v=m[k];
+if(v>0&&v<255&&isFinite(this.z[k])){out[k]=this.z[k]+v*5;q[tail++]=k;}
+}
+while(head<tail){
+const k=q[head++],i=k%W,j=(k-i)/W,z=out[k];
+if(i>0&&m[k-1]===255&&isNaN(out[k-1])){out[k-1]=z;q[tail++]=k-1;}
+if(i<W-1&&m[k+1]===255&&isNaN(out[k+1])){out[k+1]=z;q[tail++]=k+1;}
+if(j>0&&m[k-W]===255&&isNaN(out[k-W])){out[k-W]=z;q[tail++]=k-W;}
+if(j<H-1&&m[k+W]===255&&isNaN(out[k+W])){out[k+W]=z;q[tail++]=k+W;}
+}
+return(this._wsurf=out);
+}
 waterSurface(x,y){
 let z=-Infinity;
 const h=this.height(x,y);
@@ -73,7 +90,8 @@ const d=this.waterDepth(x,y);
 if(d>0){
 const i=Math.round(this.gx(x)),j=Math.round(this.gy(y));
 const own=this.water&&!this.water.drawn&&this.water.w===this.W&&i>=0&&j>=0&&i<this.W&&j<this.H;
-z=(own?this.z[j*this.W+i]:h)+d;
+if(own){const f=this.waterSurfaceGrid()[j*this.W+i];z=isFinite(f)?f:this.z[j*this.W+i]+d;}
+else z=h+d;
 }
 if(this.seaLevel!=null&&this.hasHeight&&h<this.seaLevel)z=Math.max(z,this.seaLevel);
 return z;

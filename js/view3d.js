@@ -1,7 +1,7 @@
 import*as THREE from'three';
 import{modelOf,buildModelGeometry,subdivideX,subdivideLinesX,bendSub,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
-import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen,isBent,hiddenComps}from'./rules.js';
+import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen,isBent,hiddenComps,prop}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
 import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
 import{binocText}from'./tools.js';
@@ -34,6 +34,7 @@ return H[i]+(H[i+1]-H[i])*(f-i);
 };
 return{map,heading};
 }
+const WATER_LIFT_MEASURED={FacilityVehicleFactory3:80};
 export class View3D{
 constructor(app,center){
 this.app=app;
@@ -82,7 +83,7 @@ M.edge.none=new THREE.LineBasicMaterial({color:0x333333});
 M.ring.none=new THREE.LineBasicMaterial({color:0xaaaaaa,depthTest:false,transparent:true});
 M.edge.sel=new THREE.LineBasicMaterial({color:0xffffff});
 M.ring.sel=new THREE.LineBasicMaterial({color:0xffffff,depthTest:false,transparent:true});
-M.water=new THREE.MeshLambertMaterial({color:0x35698a,transparent:true,opacity:0.8,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
+M.water=new THREE.MeshLambertMaterial({color:0x35698a,transparent:false,opacity:1,depthWrite:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
 M.tree=new THREE.MeshLambertMaterial({vertexColors:true});
 M.border=new THREE.LineBasicMaterial({color:0xc9b27c});
 M.range=new THREE.LineDashedMaterial({color:0xffffff,dashSize:6,gapSize:4,depthTest:false,transparent:true});
@@ -499,12 +500,22 @@ bc.set(bkey,b);
 while(bc.size>40){const k0=bc.keys().next().value,o=bc.get(k0);o.geo.dispose();o.edges.dispose();bc.delete(k0);}
 return b;
 }
+waterBase(def,it){
+const T=this.hd&&this.hd.terrain;
+if(!def||prop(def,'bBuildOnWater')!==true||!T||!T.waterSurface)return null;
+const ws=T.waterSurface(it.x,it.y),h=T.height(it.x,it.y);
+if(!isFinite(ws)||!(ws>=(isFinite(h)?h:-Infinity)+GAME.WATER_GHOST_LIFT_CM))return null;
+return ws+(+prop(def,'BuildGhostOffsetZ')||0)+(WATER_LIFT_MEASURED[def.code]||0);
+}
 makeStructure(it,status,selected,ghost){
 const app=this.app,def=app.catalog.get(it.code),T=this.hd.terrain;
 const grp=new THREE.Group();
 const poly=this.itemPoly(it);
 let cx=0,cy=0;for(const p of poly){cx+=p[0];cy+=p[1];}cx/=poly.length;cy/=poly.length;
-const g=T.height(cx,cy),ground=isFinite(g)?g:0;
+const g=T.height(cx,cy);
+let ground=isFinite(g)?g:0;
+const wz=this.waterBase(def,it);
+if(wz!==null)ground=wz;
 const e=this.structGeometry(def,it);
 const st=status||'none';
 const gm=this.gameModels(),ge=gm&&def?gm.get(def,it,this.hiddenParts(it)):null;
@@ -531,7 +542,12 @@ const pts=[];
 for(let k=0;k<=poly.length;k++){
 const a=poly[k%poly.length],b=poly[(k+1)%poly.length],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/300));
 if(k===poly.length){pts.push(pts[0].clone());break;}
-for(let s=0;s<n;s++){const x=a[0]+(b[0]-a[0])*s/n,y=a[1]+(b[1]-a[1])*s/n,z=T.height(x,y);pts.push(this.v3(x,y,(isFinite(z)?z:ground)+12));}
+for(let s=0;s<n;s++){
+const x=a[0]+(b[0]-a[0])*s/n,y=a[1]+(b[1]-a[1])*s/n,h=T.height(x,y);
+let z=isFinite(h)?h:ground;
+if(wz!==null){const ws=T.waterSurface(x,y);if(ws>z)z=ws;}
+pts.push(this.v3(x,y,z+12));
+}
 }
 const ring=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),selected?this.mats.ring.sel:this.mats.ring[st]);
 ring.renderOrder=5;

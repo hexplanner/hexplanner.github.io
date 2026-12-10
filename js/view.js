@@ -1,7 +1,7 @@
 import{placePoly,hexPolygon,HEX_HALF_W,HEX_HALF_H}from'./geom.js';
 import{DEG,clamp}from'./util.js';
 import{LAYER_RANGES}from'./catalog.js';
-import{footprintOf,isDrawnSpline,splineInfo,nearBorderEdge,GAME}from'./rules.js';
+import{footprintOf,isDrawnSpline,splineInfo,nearBorderEdge,GAME,joinedTags,joinedOutline}from'./rules.js';
 export const STATUS_COLORS={valid:'#43c46b',warning:'#ffb020',invalid:'#ff4d4d'};
 const BLOCKER_VECTOR_MIN_PX_PER_M=1.6;
 export class Camera{
@@ -222,10 +222,38 @@ const def=app.catalog.get(it.code);
 for(const[k,r]of(def&&def._ranges)||[])this.rangeCircle(it.x,it.y,r,k,px);
 }
 }
+itemJoins(it){
+const app=this.app,def=app.catalog.get(it.code);
+if(!def||!def._fortCell||!app.plannedIndex)return null;
+if(!this._joins)this._joins=new WeakMap();
+const pose=it.x+','+it.y+','+it.yaw,c=this._joins.get(it),moving=app.tools&&app.tools.movingIds;
+if(c&&!moving&&c.idx===app.plannedIndex&&c.pose===pose)return c.j;
+const j=joinedTags(def,it,moving?this.dragIndex(moving):app.plannedIndex,it.id);
+j.key=[...j.sockets].sort().join('+');
+this._joins.set(it,{idx:app.plannedIndex,pose,j});
+return j;
+}
+dragIndex(moving){
+const app=this.app,idx=app.plannedIndex;
+if(this._dragIdx&&this._dragIdx.idx===idx&&this._dragIdx.moving===moving&&this._dragIdx.frame===this.frameNo)return this._dragIdx.view;
+const live=[...moving].map(id=>app.itemById(id)).filter(t=>t&&t.type==='structure').map(t=>({id:t.id,def:app.catalog.get(t.code),t}));
+const view={
+query(bb,cb){
+let stop=false;
+idx.query(bb,q=>{if(stop||moving.has(q.id))return;if(cb(q)){stop=true;return true;}});
+for(const q of live){
+if(stop)break;
+if(q.def&&q.def._bb&&q.t.x+2000>bb[0]&&q.t.x-2000<bb[2]&&q.t.y+2000>bb[1]&&q.t.y-2000<bb[3]&&cb(q))stop=true;
+}
+}
+};
+this._dragIdx={idx,moving,frame:this.frameNo,view};
+return view;
+}
 itemPoly(it){
-const def=this.app.catalog.get(it.code);
-const key=it.x+','+it.y+','+it.yaw+','+(it.len||'')+','+(it.bend||'')+','+(it.chord??'')+','+(def?def.code:'');
-if(it._polyKey!==key){it._poly=placePoly(footprintOf(def,it),it);it._polyKey=key;}
+const def=this.app.catalog.get(it.code),j=this.itemJoins(it);
+const key=it.x+','+it.y+','+it.yaw+','+(it.len||'')+','+(it.bend||'')+','+(it.chord??'')+','+(def?def.code:'')+','+(j?j.key:'');
+if(it._polyKey!==key){it._poly=placePoly(joinedOutline(def,footprintOf(def,it),j&&j.sockets),it);it._polyKey=key;}
 return it._poly;
 }
 drawStructure(it,px,{status,ghost=false,selected=false}={}){
@@ -236,8 +264,11 @@ g.fillStyle=(def?app.catalog.color(def):'#666')+(ghost?'99':'cc');g.fill();
 const img=def&&app.settings.showTopdown?app.catalog.topdown(def,()=>app.requestDraw()):null;
 if(img&&def.topdownBounds&&!(+it.bend||+it.chord)){
 const[a,b,c,d]=def.topdownBounds,si=isDrawnSpline(def)?splineInfo(def):null,stretch=si?(it.len>0?it.len:si.defLen)-si.refLen:0;
-g.save();g.translate(it.x,it.y);g.rotate(it.yaw*DEG);g.globalAlpha=ghost?0.7:1;
-g.drawImage(img,a,b,Math.max(1,c-a+stretch),d-b);g.restore();
+g.save();
+if(def._fortCell){this.polyPath(poly);g.clip();}
+g.translate(it.x,it.y);g.rotate(it.yaw*DEG);g.globalAlpha=ghost?0.7:1;
+g.drawImage(img,a,b,Math.max(1,c-a+stretch),d-b);
+g.restore();
 }
 this.polyPath(poly);
 g.lineWidth=(selected?3:2)*px;g.strokeStyle=col;g.stroke();

@@ -383,29 +383,51 @@ if(ws>=h+o.WATER_GHOST_LIFT_CM&&ws>best.z&&ws<=zTop)best={z:ws,kind:'water',h};
 }
 return best;
 }
+export function joinedTags(def,t,planned,selfId,ignore){
+const tags=new Set(),sockets=new Set(),mine=def?itemSockets(def,t):[];
+if(!mine.length||!planned||!def._bb)return{tags,sockets};
+const R=DEFAULTS.SOCKET_JOIN_CM,reach=Math.max(Math.abs(def._bb[0]),Math.abs(def._bb[1]),Math.abs(def._bb[2]),Math.abs(def._bb[3]))+R;
+const W=(so,tt)=>{const[x,y]=rotXY(so.p[0],so.p[1],tt.yaw);return[tt.x+x,tt.y+y];};
+const own=mine.map(a=>({a,w:W(a,t)}));
+planned.query([t.x-reach,t.y-reach,t.x+reach,t.y+reach],q=>{
+if(q.id===selfId||(ignore&&ignore.has(q.id))||!q.def||q.t===t)return;
+const theirs=itemSockets(q.def,q.t);
+for(const{a,w:[ax,ay]}of own){
+for(const b of theirs){
+const[bx,by]=W(b,q.t);
+if(Math.hypot(ax-bx,ay-by)>R)continue;
+for(const x of a.tags||[])for(const y of b.tags||[])if(x.tag&&((x.mask&y.cat)!==0n||(y.mask&x.cat)!==0n)){tags.add(x.tag);sockets.add(a.name);}
+}
+}
+});
+return{tags,sockets};
+}
+export function hiddenComps(def,tags){
+const out=new Set();
+if(!def||!tags||!tags.size)return out;
+for(const c of def.collision||[])if(c.src&&(c.tags||[]).some(x=>tags.has(x)))out.add(c.src);
+for(const q of def.parts||[])if(q.comp&&(q.tags||[]).some(x=>tags.has(x)))out.add(q.comp);
+return out;
+}
+export function joinedOutline(def,local,sockets){
+if(!def||!def._fortCell||!sockets||!sockets.size||!local||local.length!==4)return local;
+let x0=Math.min(...local.map(p=>p[0])),x1=Math.max(...local.map(p=>p[0])),y0=Math.min(...local.map(p=>p[1])),y1=Math.max(...local.map(p=>p[1]));
+for(const so of def._sockets||[]){
+if(!sockets.has(so.name))continue;
+const[sx,sy]=so.p,yaw=normYaw(so.yaw||0);
+if(yaw===0)x1=Math.min(x1,sx);else if(yaw===180)x0=Math.max(x0,sx);
+else if(yaw===90)y1=Math.min(y1,sy);else if(yaw===-90)y0=Math.max(y0,sy);
+}
+return[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+}
+const normYaw=y=>{let v=Math.round(y)%360;if(v>180)v-=360;if(v<=-180)v+=360;return v;};
 export function plannedCollision(p,ctx){
 if(p._col!==undefined)return p._col;
 const parts=(p.def.collision||[]).filter(c=>c.role==='mesh'&&c.enabled!==false&&!/NoCollision|Overlap/i.test(c.profile||'')&&
 !(c.tags||[]).includes('RoofVisibility')&&
 ((c.type==='convex'&&Array.isArray(c.pts)&&c.pts.length>=3)||(c.type==='box'&&c.e)));
 if(!parts.length)return(p._col=null);
-const hidden=new Set(),mine=itemSockets(p.def,p.t);
-if(mine.length&&ctx.planned){
-const R=DEFAULTS.SOCKET_JOIN_CM,bb=[p.bb[0]-R,p.bb[1]-R,p.bb[2]+R,p.bb[3]+R];
-const W=(so,t)=>{const[x,y]=rotXY(so.p[0],so.p[1],t.yaw);return[t.x+x,t.y+y];};
-ctx.planned.query(bb,q=>{
-if(q.id===p.id||!q.def)return;
-const theirs=itemSockets(q.def,q.t);
-for(const a of mine){
-const[ax,ay]=W(a,p.t);
-for(const b of theirs){
-const[bx,by]=W(b,q.t);
-if(Math.hypot(ax-bx,ay-by)>R)continue;
-for(const x of a.tags)for(const y of b.tags)if(x.tag&&((x.mask&y.cat)!==0n||(y.mask&x.cat)!==0n))hidden.add(x.tag);
-}
-}
-});
-}
+const hidden=ctx.planned?joinedTags(p.def,p.t,ctx.planned,p.id).tags:new Set();
 const h=ctx.height(p.t.x,p.t.y),base=isFinite(h)?h:0,out=[];
 for(const c of parts){
 if((c.tags||[]).some(t=>hidden.has(t)))continue;

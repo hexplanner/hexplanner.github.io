@@ -49,8 +49,12 @@ const it=G.items[0],rp=app.settings.snapSockets?this.replaceSnap(it):null;
 const s=!rp&&app.settings.snapSockets?this.socketSnap(it,null):null;
 if(rp){Object.assign(it,{x:rp.x,y:rp.y,yaw:rp.yaw});this.snapMark=[rp.x,rp.y];G.replace=rp.id;}
 else if(s){Object.assign(it,{x:s.x,y:s.y,yaw:s.yaw});this.snapMark=s.mark;}
+else{
+const l=app.settings.snapSockets?this.fortLatticeSnap(it,null):null;
+if(l)Object.assign(it,l);
 else if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);
 }
+}else if(G.items.some(i=>i.type==='structure'))this.snapMark=this.groupSnap(G.items,null);
 this.evalGhosts(G.items,G.replace?new Set([G.replace]):null);
 G.x=x;G.y=y;
 }
@@ -255,6 +259,47 @@ if(now-(d.lastEval||0)>100){d.lastEval=now;this.evalGhosts([it],this.movingIds);
 app.requestDraw();app.emit('selection');
 }
 gridSnap(x,y){const s=this.app.settings.gridSize*100;return[Math.round(x/s)*s,Math.round(y/s)*s];}
+fortLatticeSnap(it,ignore,keepYaw=false){
+const app=this.app,def=app.catalog.get(it.code);
+if(!def||!def._fortCell)return null;
+const front=(def._sockets||[]).find(s=>/FrontFortSocket/.test(s.name||'')),cell=front?2*Math.abs(front.p[0]):500;
+if(!(cell>50))return null;
+const REACH=1500;
+let best=null;
+app.plannedIndex.query([it.x-REACH,it.y-REACH,it.x+REACH,it.y+REACH],o=>{
+if((ignore&&ignore.has(o.id))||!o.def||!o.def._fortCell)return;
+const d=Math.hypot(o.t.x-it.x,o.t.y-it.y);
+if(d<=REACH&&(!best||d<best.d))best={d,o};
+});
+if(!best)return null;
+const o=best.o.t,k=Math.round(normDeg(it.yaw-o.yaw)/90),yaw=normDeg(o.yaw+k*90);
+if(keepYaw&&Math.abs(normDeg(yaw-it.yaw))>0.5)return null;
+const[lx,ly]=rot(it.x-o.x,it.y-o.y,-o.yaw),[wx,wy]=rot(Math.round(lx/cell)*cell,Math.round(ly/cell)*cell,o.yaw);
+return{x:o.x+wx,y:o.y+wy,yaw};
+}
+groupSnap(items,ignore){
+const app=this.app;
+if(!app.settings.snapSockets)return null;
+const S=items.filter(i=>i.type==='structure').slice(0,60);
+let best=null;
+for(const it of S){
+const sn=this.socketSnap(it,ignore);
+if(sn&&Math.abs(normDeg(sn.yaw-it.yaw))<0.5&&(!best||sn.score<best.sn.score))best={it,sn};
+}
+let dx=0,dy=0,mark=null;
+if(best){dx=best.sn.x-best.it.x;dy=best.sn.y-best.it.y;mark=best.sn.mark;}
+else{
+const f=S.find(i=>{const d=app.catalog.get(i.code);return d&&d._fortCell;});
+const l=f&&this.fortLatticeSnap(f,ignore,true);
+if(!l)return null;
+dx=l.x-f.x;dy=l.y-f.y;mark=[l.x,l.y];
+}
+for(const it of items){
+if(it.type==='structure'){it.x+=dx;it.y+=dy;}
+else if(it.pts)it.pts=it.pts.map(p=>[p[0]+dx,p[1]+dy]);
+}
+return mark;
+}
 socketSnap(it,ignore){
 const app=this.app,def=app.catalog.get(it.code);
 if(!def||!def._sockets||!def._sockets.length)return null;
@@ -355,8 +400,13 @@ if(single){
 const it=app.itemById(d.ids[0]);
 const s=app.settings.snapSockets?this.socketSnap(it,this.movingIds):null;
 if(s){it.x=s.x;it.y=s.y;it.yaw=s.yaw;this.snapMark=s.mark;}
-else{it.yaw=d.orig[0].yaw;if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);}
+else{
+it.yaw=d.orig[0].yaw;
+const l=app.settings.snapSockets?this.fortLatticeSnap(it,this.movingIds):null;
+if(l)Object.assign(it,l);
+else if(app.settings.snapGrid)[it.x,it.y]=this.gridSnap(it.x,it.y);
 }
+}else this.snapMark=this.groupSnap(d.ids.map(id=>app.itemById(id)),this.movingIds);
 if(check)this.evalGhosts(d.ids.map(id=>app.itemById(id)),this.movingIds);
 app.requestDraw();app.emit('selection');
 }

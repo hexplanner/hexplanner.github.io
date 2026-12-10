@@ -1,7 +1,7 @@
 import*as THREE from'three';
 import{modelOf,buildModelGeometry,subdivideX,subdivideLinesX,bendSub,Soup}from'./models.js';
 import{GameModels}from'./gamemodels.js';
-import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen,isBent}from'./rules.js';
+import{footprintOf,isDrawnSpline,nearBorderEdge,GAME,connectorPath,itemLen,isBent,hiddenComps}from'./rules.js';
 import{placePoly,hexPolygon,pointInPoly,rot}from'./geom.js';
 import{STATUS_COLORS,MAP_GUNS,rangeColor}from'./view.js';
 import{binocText}from'./tools.js';
@@ -466,7 +466,11 @@ return this.gm;
 }
 gmState(it){
 const gm=this.gameModels();
-return gm?gm.peek(this.app.catalog.get(it.code),it)+(gm.sharp?'s':''):'own';
+return gm?gm.peek(this.app.catalog.get(it.code),it,this.hiddenParts(it))+(gm.sharp?'s':''):'own';
+}
+hiddenParts(it){
+const j=this.app.renderer.itemJoins(it);
+return j&&j.tags.size?hiddenComps(this.app.catalog.get(it.code),j.tags):null;
 }
 structGeometry(def,it){
 const spline=def&&isDrawnSpline(def)&&it.len>0;
@@ -503,7 +507,7 @@ let cx=0,cy=0;for(const p of poly){cx+=p[0];cy+=p[1];}cx/=poly.length;cy/=poly.l
 const g=T.height(cx,cy),ground=isFinite(g)?g:0;
 const e=this.structGeometry(def,it);
 const st=status||'none';
-const gm=this.gameModels(),ge=gm&&def?gm.get(def,it):null;
+const gm=this.gameModels(),ge=gm&&def?gm.get(def,it,this.hiddenParts(it)):null;
 const game=ge&&ge.state==='ready';
 const holder=new THREE.Group();
 holder.position.set(it.x/100,ground*this.ex/100,it.y/100);holder.rotation.y=-(it.yaw||0)*DEG;
@@ -540,7 +544,7 @@ for(const it of app.visibleItems()){
 let st=null;
 if(it.type==='structure')st=validate?(moving&&moving.has(it.id)?it._status&&it._status.status:(app.statuses.get(it.id)||{}).status):null;
 const sel=app.selection.has(it.id);
-const key=it.type==='structure'?[it.code,it.x,it.y,it.yaw,it.len||'',it.bend||'',it.chord??'',st,sel,this.ex,this.gmState(it)].join('|'):JSON.stringify([it.pts,it.color,it.shape,sel,it.text,this.ex]);
+const key=it.type==='structure'?[it.code,it.x,it.y,it.yaw,it.len||'',it.bend||'',it.chord??'',st,sel,this.ex,this.gmState(it),(this.app.renderer.itemJoins(it)||{}).key||''].join('|'):JSON.stringify([it.pts,it.color,it.shape,sel,it.text,this.ex]);
 seen.add(it.id);
 const cur=this.planned.get(it.id);
 if(cur&&cur.key===key)continue;
